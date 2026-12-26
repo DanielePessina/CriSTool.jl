@@ -196,6 +196,32 @@ end
     end
 end
 
+@testset "QMOM solve survives an unrealisable Runge-Kutta stage" begin
+    # Constant kernel K = 1.5e-13 m³/s on the uniform seed, µ0 = 2.5e-4 /
+    # 3.75e-15 = 6.667e10 /m³: µ0(t) = µ0 / (1 + K µ0 t/2) halves in 200 s.
+    # Growth at 1e-8 m/s moves mass from solute to crystals, C + ρkv·µ3 = 20.25.
+    stage_horizon = 200.0
+    stage_problem = CrystallisationProblem(CrystallisationModel(fixture_system; growth = fixture_constant_growth(),
+            aggregation = ConstantAggregation(log10_aggregation_coefficient = log10(1.5e-13))),
+        fixture_seeded_conditions(), (0.0, stage_horizon))
+    # The first trial step spans the horizon, and SSPRK43's second stage is the
+    # half Euler step u0 + dt/2 f(u0). It lies outside the realisable set, so
+    # the solve must evaluate the rank-one fallback before rejecting the step.
+    stage_odeproblem = first(crystallisation_odeproblem(stage_problem, QMOM()))
+    initial_rates = stage_odeproblem.f(stage_odeproblem.u0, stage_odeproblem.p, 0.0)
+    half_euler_moments = collect(stage_odeproblem.u0 + stage_horizon / 2 * initial_rates)[1:6]
+    @test_throws ArgumentError invert_moments(half_euler_moments, QMOM())
+
+    stage_trajectory = solve(stage_problem, QMOM(); saveat = [0.0, stage_horizon], alg = SSPRK43(),
+        solve_options = (; dt = stage_horizon))
+    @test successful_retcode(stage_trajectory)
+    # ODE tolerance only (reltol 1e-7): measured 6e-8.
+    @test stage_trajectory.population.moments[1, :] ≈ [2.0e11 / 3, 1.0e11 / 3] rtol = 1e-6
+    # A linear invariant of the moment equations, kept to roundoff.
+    @test stage_trajectory.concentration .+ 1000.0 .* stage_trajectory.population.moments[4, :] ≈
+          [20.25, 20.25] rtol = 1e-12
+end
+
 @testset "QMOM keeps a rank-deficient population under nonlinear growth" begin
     # Two atoms (10, 20 µm, 1e10 /m³ each) in six moments are a deflated
     # rule. Size-independent growth G(C) translates both rigidly: weights and

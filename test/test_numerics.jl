@@ -131,6 +131,39 @@ end
     @test CriSTool._givens_radius(3e-200, 4e-200) ≈ 5e-200 rtol = 1e-15
 end
 
+@testset "QMOM stage fallback is the rank-one rule of M0 and M1" begin
+    # An explicit Runge-Kutta stage may leave the realisable set; the right-hand
+    # side then uses one node at L = M1/M0 carrying weight M0, so M0 and M1 are
+    # reproduced. By hand, dL/dM0 = -M1/M0² and dL/dM1 = 1/M0.
+    stage_solver = QMOM(nquadrature = 3, coordinate_scale = 1e-6)
+    for (stage_moments, hand_length, hand_length_gradient) in (
+            # M0 M2 = 2e12 is below M1² = 9e12: negative variance.
+            ([2.0e12, 3.0e6, 1.0, 1.0e-6, 1.0e-12, 1.0e-18], 1.5e-6, (-7.5e-19, 5.0e-13)),
+            # Weights (1, 3) at (-1, 1) µm: realisable, but one node is below zero size.
+            ([4.0, 2.0e-6, 4.0e-12, 2.0e-18, 4.0e-24, 2.0e-30], 0.5e-6, (-1.25e-7, 0.25)))
+        @test_throws ArgumentError invert_moments(stage_moments, stage_solver)
+        stage_rule = CriSTool._qmom_stage_quadrature(CriSTool.SVector{6}(stage_moments), stage_solver)
+        @test stage_rule.active_nodes == 1
+        @test stage_rule.diagnostics.status == QuadratureStatus.Deflated
+        @test stage_rule.nodes ≈ [hand_length, 0.0, 0.0] rtol = 1e-14
+        @test stage_rule.weights == [stage_moments[1], 0.0, 0.0]
+        @test sum(stage_rule.weights .* stage_rule.nodes) ≈ stage_moments[2] rtol = 1e-14
+
+        # Partials with respect to (M0, M1).
+        dual_moments = [ForwardDiff.Dual(stage_moments[order + 1], Float64(order == 0), Float64(order == 1))
+                        for order in 0:5]
+        @test_throws ArgumentError invert_moments(dual_moments, stage_solver)
+        dual_rule = CriSTool._qmom_stage_quadrature(CriSTool.SVector{6}(dual_moments), stage_solver)
+        @test ForwardDiff.value(dual_rule.nodes[1]) ≈ hand_length rtol = 1e-14
+        @test collect(ForwardDiff.partials(dual_rule.nodes[1])) ≈ collect(hand_length_gradient) rtol = 1e-14
+        @test collect(ForwardDiff.partials(dual_rule.weights[1])) == [1.0, 0.0]
+        @test collect(ForwardDiff.partials(sum(dual_rule.weights .* dual_rule.nodes))) ≈ [0.0, 1.0] atol = 1e-14
+    end
+    # No positive rank-one measure exists for a negative number.
+    @test_throws ArgumentError CriSTool._qmom_stage_quadrature(
+        CriSTool.SVector(-1.0, 1.0e-6, 1.0e-12, 1.0e-18, 1.0e-24, 1.0e-30), stage_solver)
+end
+
 @testset "Moment sources on quadratures" begin
     # Two nodes (0.5, 1.5 µm), weights (2, 3). Constant kernel K = 1: event
     # count ½(2+3)² = 12.5 removes one particle each and conserves M₃.
