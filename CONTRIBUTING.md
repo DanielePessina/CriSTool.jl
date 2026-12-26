@@ -144,12 +144,15 @@ licence there too, and add it to `THIRD_PARTY_NOTICES.md`.
 
 ## Dependency compatibility
 
-Dependabot (`.github/dependabot.yml`) checks weekly and opens pull requests when
-a dependency releases a version outside a `[compat]` range. The Turing stack
-(Turing, DynamicPPL, AbstractMCMC, AbstractPPL, FlexiChains, MCMCChains) arrives
-as one grouped pull request because its packages must move together; the
-`ignore` entries there hold back bumps that no released Turing supports yet.
-CI tests the newest version each new bound allows. Prefer open-ended
+Dependency updates are manual. Before each release, run
+`julia --project=. -e 'using Pkg; Pkg.update(); Pkg.status(outdated = true)'`
+to list dependencies held back by a `[compat]` range, then widen the ranges the
+tests support. Update the Turing stack (Turing, DynamicPPL, AbstractMCMC,
+AbstractPPL, FlexiChains, MCMCChains) in one change because its packages must
+move together. As of 2026-11, Turing 0.49 loads only FlexiChains 0.6 or
+earlier, and MCMCChains 8 needs FlexiChains 0.7, so keep both back until Turing
+supports FlexiChains 0.7. Check the action versions in `.github/workflows/` at
+the same time. Prefer open-ended
 ranges such as `"0.25.88"` (which means `0.25.88` up to, not including,
 `0.26`) over upper-capped ranges, and cap a dependency only for a specific,
 documented reason. Record the reason in `CHANGELOG.md` and in the pull
@@ -157,7 +160,7 @@ request.
 
 ## Release checklist
 
-1. Bump `version` in `Project.toml`.
+1. Check for dependency updates (see *Dependency compatibility*), then bump `version` in `Project.toml`.
 2. In `CHANGELOG.md`, replace "unreleased" in the version heading with the release date (or open a new unreleased section).
 3. Run the full test suite, including Aqua and plotting:
    `julia --project=. -e 'using Pkg; Pkg.test(test_args=["all"])'`.
