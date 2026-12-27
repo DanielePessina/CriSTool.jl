@@ -321,6 +321,42 @@ end
     @test isnan(undetermined)
 end
 
+@testset "Steady gradient of a washed-out tank warns" begin
+    # Seeds L0 ~ Uniform(10, 20) µm wash out with a clear feed while they grow: L = L0 + G t and
+    # d43 = m4 / m3 with m_k = E[(L0 + G t)^k], so d d43 / d(G t) = 4 - 3 m4 m2 / m3^2 at the reported time.
+    washout_problem = CrystallisationProblem(fixture_translation_model(speed = 0.02),
+        fixture_seeded_conditions(concentration = 2.0, operation = fixture_msmpr()), (0.0, 1.0))
+    washout_steady(speed) = solve(CrystallisationSteadyStateProblem(
+        remake(washout_problem; p = [speed]); autonomous = true), MoM()).equilibrium
+    remnant_gradient = @test_logs (:warn, r"crystalliser has washed out") DI.derivative(
+        speed -> 1e6 * washout_steady(speed).d43, gradient_forward_backend, 0.02)
+    remnant_time = washout_steady(0.02).t
+    remnant_moment(order) = fixture_uniform_moment(order, 0.02e-6 * remnant_time)
+    @test remnant_gradient ≈ (4 - 3 * remnant_moment(4) * remnant_moment(2) / remnant_moment(3)^2) *
+        remnant_time rtol = 1e-6
+end
+
+@testset "Steady $(nameof(typeof(mesh_solver))) feed-concentration gradient with seeded feed" for mesh_solver in (
+        FiniteVol(meshsize = 80, lmax = 80e-6), WENO(meshsize = 80, lmax = 80e-6))
+    # The feed crystals leave a thin tail of densities up to the mesh end, far below the peak.
+    feed_crystals = LogNormalInitialCrystals(mass_concentration = 0.3, d43 = 20e-6, geometric_std = 1.3)
+    seeded_feed_model = CrystallisationModel(CrystallisationSystem(saturation_model = ConstantSolubility(1.0),
+        crystal_density = 1000.0, volume_shape_factor = 1.0);
+        growth = EmpiricalGrowth(growth_coefficient = 5e-9, growth_order = 1.5))
+    function seeded_feed_values(feed_concentration; solve_settings...)
+        feed_conditions = RunConditions(temperature = 293.15, concentration = 2.0, crystals = feed_crystals,
+            operation = fixture_msmpr(inflow = 2.0 / 900.0,
+                feed = CrystallisationFeed(concentration = feed_concentration, crystals = feed_crystals)))
+        seeded_feed_problem = remake(CrystallisationProblem(seeded_feed_model, feed_conditions, (0.0, 1.0));
+            p = typeof(feed_concentration)[5e-9, 1.5])
+        steady = solve(CrystallisationSteadyStateProblem(seeded_feed_problem), mesh_solver; solve_settings...)
+        return [steady.equilibrium.concentration, 1e6 * steady.equilibrium.d43, 1e6 * steady.equilibrium.d50q]
+    end
+    @test DI.derivative(seeded_feed_values, gradient_forward_backend, 2.5) ≈ DI.derivative(
+        feed_concentration -> seeded_feed_values(feed_concentration; minimum_relaxation = 100 * 900.0),
+        DI.AutoFiniteDifferences(FiniteDifferences.central_fdm(5, 1; max_range = 1e-2)), 2.5) rtol = 1e-6
+end
+
 @testset "Rate-kernel gradients (length growth, binary moment sources)" begin
     kernel_mesh = [0.5e-6, 1.0e-6, 2.0e-6]
     kernel_problem = CriSTool.DiscretisedProblem(CrystallisationProblem(CrystallisationModel(

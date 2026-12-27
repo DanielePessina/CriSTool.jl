@@ -152,6 +152,10 @@ nothing to configure.
   singular, and the relaxation is differentiated instead. If those derivatives
   have not settled when the relaxation stops, they are returned as `NaN` with a
   warning. A longer `minimum_relaxation` lets them settle.
+- **Washed-out tanks.** When a clear feed washes the seeds out and nucleation
+  does not replace them, the reported crystal sizes describe the last remnant.
+  The relaxation is differentiated and a warning says that the size derivatives
+  are unreliable.
 - **Nearly empty mesh tanks.** `FiniteVol` and `WENO` test convergence against
   the peak density, so the few largest crystals converge last. With almost no
   solids (below about 1e-9 kg/m³), the default tolerances leave errors up to

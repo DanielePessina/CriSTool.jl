@@ -55,7 +55,11 @@ function CriSTool._differentiated_steady_result(scalar_type::Type{<:Dual}, relax
     # Without an equilibrium there is nothing to differentiate: report the primal failure.
     SciMLBase.successful_retcode(primal_steady) || return primal_steady
 
-    dual_state = _implicit_steady_state(scalar_type, problem, primal_relaxation, dual_ode_problem)
+    # The root of the steady equations is an empty tank, whose crystals have no size.
+    washed_out = CriSTool._is_washed_out(problem, primal_relaxation.ode_problem,
+                                         last(primal_relaxation.raw_solution.u))
+    dual_state = washed_out ? nothing :
+                 _implicit_steady_state(scalar_type, problem, primal_relaxation, dual_ode_problem)
     isnothing(dual_state) &&
         return _differentiated_relaxation(scalar_type, relax_to_steady, assemble_steady, problem, dual_ode_problem)
     return _steady_result_at(dual_state, primal_relaxation, primal_steady, assemble_steady, dual_ode_problem)
@@ -129,12 +133,19 @@ end
 Steady result with derivatives integrated through the whole relaxation, for the
 cases the implicit step cannot treat. The relaxation stops on primal values, so
 its derivatives are checked: they must satisfy the differentiated steady
-equations. Derivatives that do not are returned as `NaN`, with a warning.
+equations. Derivatives that do not are returned as `NaN`, with a warning. A
+washed-out tank keeps the derivatives of its remnant, also with a warning.
 """
 function _differentiated_relaxation(scalar_type, relax_to_steady, assemble_steady, problem, dual_ode_problem)
     dual_relaxation = relax_to_steady(dual_ode_problem)
     relaxed_steady = CriSTool._relaxed_steady_result(dual_relaxation, assemble_steady)
     SciMLBase.successful_retcode(relaxed_steady) || return relaxed_steady
+    if CriSTool._is_washed_out(problem, dual_relaxation.ode_problem, last(dual_relaxation.raw_solution.u))
+        @warn "The crystalliser has washed out: almost none of its initial crystals are left, and no steady " *
+              "population replaces them. Derivatives of the crystal sizes describe the last remnant and are " *
+              "unreliable." maxlog = 1
+        return relaxed_steady
+    end
     _relaxed_derivatives_settled(scalar_type, problem, dual_relaxation) && return relaxed_steady
 
     @warn "The derivatives of a steady solve are undetermined: its Jacobian is singular or the " *
@@ -148,17 +159,21 @@ function _differentiated_relaxation(scalar_type, relax_to_steady, assemble_stead
 end
 
 """
-Whether the derivative parts of `f(u, p)` vanish at the end of a dual relaxation,
-relative to the largest of the parameter forcing, the state derivatives and the
+Whether the derivative parts of `f(u, p)` vanish at the end of a dual relaxation.
+They are scaled like the residual in the convergence test, so mesh cells in the
+thin tail of the population share its peak scale. They must be small relative to
+the largest of the parameter forcing, the state derivatives and the
 initial-state derivatives. The derivatives trail the primal state by a few
 decades, so the tolerance is 100 times the residual limit, and at least 1e-6.
 """
 function _relaxed_derivatives_settled(scalar_type, problem, dual_relaxation)
-    (; ode_problem, raw_solution, residual_limit, residence_time) = dual_relaxation
+    (; ode_problem, raw_solution, residual_limit, residence_time, reference_scales,
+       population_scaling) = dual_relaxation
     final_state, steady_time = last(raw_solution.u), last(raw_solution.t)
     primal_state = CriSTool._state_shaped_values(final_state,
         Vector{scalar_type}(collect(_fully_primal.(final_state))))
-    state_scales = _fully_primal.(CriSTool._steady_state_scales(problem, ode_problem, final_state))
+    state_scales = _fully_primal.(CriSTool._steady_convergence_scales(problem, final_state,
+                                                                      reference_scales, population_scaling))
     scaled_derivatives(state_values, scale_factors) = @view permutedims(
         _dual_components(Vector{scalar_type}(collect(state_values))) .* transpose(scale_factors))[:, 2:end]
     steady_rates(state) = CriSTool._steady_rhs!(CriSTool._steady_rhs_buffer(ode_problem), ode_problem,

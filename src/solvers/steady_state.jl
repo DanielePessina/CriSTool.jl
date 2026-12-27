@@ -280,15 +280,27 @@ _steady_population_scale(problem, state, reference_scales, ::PerComponentScaling
     return abs(residual[state_index]) * residence_time / scale
 end
 
+"""Scale of every state component in the convergence test of a steady relaxation; 1 for a zero scale."""
+function _steady_convergence_scales(problem, state, reference_scales,
+                                    population_scaling::AbstractSteadyPopulationScaling)
+    population_range = _population_state_range(problem)
+    population_scale = _steady_population_scale(problem, state, reference_scales, population_scaling)
+    return [_nonzero_scale(_steady_component_scale(state, reference_scales, state_index, population_range,
+                                                   population_scale, population_scaling))
+            for state_index in eachindex(state, reference_scales)]
+end
+
+# A zero component has the scale `floatmin`, which would overflow the scaled equations.
+_nonzero_scale(scale) = scale > floatmin(Float64) / eps(Float64) ? scale : one(scale)
+
 """
     _steady_state_scales(problem, ode_problem, state)
 
 Positive magnitude of every component of a steady `state`, which scales the
 linear system of its derivatives. Every component takes its own magnitude;
 mesh densities below machine epsilon of the population peak are roundoff and
-take that floor. A component that is zero, as in an empty tank, takes 1: any
-smaller scale would overflow the scaled equations. User `residual_scales` set
-only the convergence test.
+take that floor. A component that is zero, as in an empty tank, takes 1.
+User `residual_scales` set only the convergence test.
 """
 function _steady_state_scales(problem, ode_problem, state)
     reference_scales = _steady_state_reference_scales(problem, ode_problem, nothing)
@@ -298,12 +310,31 @@ function _steady_state_scales(problem, ode_problem, state)
                         for state_index in eachindex(state, reference_scales)]
     population_scales = @view component_scales[population_range]
     population_scales .= max.(population_scales, _steady_population_floor(problem.solver, population_scales))
-    smallest_scale = floatmin(Float64) / eps(Float64)
-    return map(scale -> scale > smallest_scale ? scale : one(scale), component_scales)
+    return map(_nonzero_scale, component_scales)
 end
 _steady_population_floor(solver::AbstractMomentSolver, population_scales) = zero(eltype(population_scales))
 _steady_population_floor(solver::AbstractDiscretisedSolver, population_scales) =
     eps(Float64) * maximum(population_scales)
+
+"""
+    _is_washed_out(problem, ode_problem, state)
+
+Whether a relaxed tank has lost the crystals it started with: its crystal
+amounts are at most 1e-6 of the initial and feed values. What is left is mostly
+a decaying remnant, not a steady population. Tanks without seeds never qualify.
+"""
+function _is_washed_out(problem, ode_problem, state)
+    population_range = _population_state_range(problem)
+    reference_scales = _steady_state_reference_scales(problem, ode_problem, nothing)
+    crystal_amounts = _crystal_amounts(problem.solver, state[population_range])
+    seed_amounts = _crystal_amounts(problem.solver, reference_scales[population_range])
+    return any(>(0.0), seed_amounts) && all(crystal_amounts .<= 1e-6 .* seed_amounts)
+end
+
+"""Population values that vanish with the crystals: moments, DQMOM weights or the peak density of a mesh."""
+_crystal_amounts(solver::AbstractMomentSolver, population) = population
+_crystal_amounts(solver::DQMOM, population) = population[1:solver.nquadrature]
+_crystal_amounts(solver::AbstractDiscretisedSolver, population) = maximum(population)
 
 """
     _steady_rhs_buffer(ode_problem)
