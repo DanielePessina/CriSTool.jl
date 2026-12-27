@@ -96,7 +96,9 @@ MSMPR operation; the run relaxes from those values, and steady observations are
 targets, not initial conditions. Callable kinetic laws require
 `SteadyMode(autonomous = true)`,
 an explicit declaration that their rate does not depend on time. The package
-cannot infer that property from arbitrary user code.
+cannot infer that property from arbitrary user code. Gradient-based fits and
+NUTS cost about one steady solve per experiment and gradient; see
+[Gradients of steady solves](operations.md#Gradients-of-steady-solves).
 
 Gaussian `GaussianNLL()` requires supplied positive variances for scored measurements.
 No noise is fitted and no missing variance is filled automatically. `MeanAbsoluteError()` does

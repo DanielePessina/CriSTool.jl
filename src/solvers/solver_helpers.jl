@@ -316,15 +316,16 @@ function _solver_absolute_floor(configured_problem, odeproblem, qmom_solver::QMO
                                  eps(Float64) * qmom_solver.coordinate_scale^index),
                              eps(Float64) * qmom_solver.coordinate_scale^index)
                          for index in 0:(n_moments - 1)]
-    return _state_shaped_tolerance(odeproblem.u0,
-                                   vcat(moment_tolerances,
-                                        fill(qmom_solver.abstol, length(odeproblem.u0) - n_moments)))
+    return _state_shaped_values(odeproblem.u0,
+                                vcat(moment_tolerances,
+                                     fill(qmom_solver.abstol, length(odeproblem.u0) - n_moments)))
 end
 
-# A static state takes a static tolerance vector so the step error norm does
-# not allocate a heap array on every step.
-_state_shaped_tolerance(state::SVector{N}, tolerances) where {N} = SVector{N}(tolerances)
-_state_shaped_tolerance(state, tolerances) = tolerances
+# Per-component values in the state's own container. A static state takes a
+# static tolerance vector so the step error norm does not allocate a heap array
+# on every step.
+_state_shaped_values(state::SVector{N}, component_values) where {N} = SVector{N}(component_values)
+_state_shaped_values(state, component_values) = component_values
 
 function _validate_crystallisation_solve_options(solve_options::NamedTuple)
     for option_name in keys(solve_options)

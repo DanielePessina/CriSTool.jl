@@ -38,12 +38,14 @@ StatsAPI = "82ae8749-77ed-4fe6-ae5f-f523153014b0"
 
 [weakdeps]
 FlexiChains = "4a37a8b9-6e57-4b92-8664-298d46e639f7"
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
 PairPlots = "43a3c2be-4208-490b-832a-a21dcd55d7da"
 Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 
 [extensions]
 CriSToolFlexiChainsExt = "FlexiChains"
+CriSToolForwardDiffExt = "ForwardDiff"
 CriSToolMakieExt = "Makie"
 CriSToolPairPlotsExt = ["Makie", "PairPlots"]
 CriSToolTuringExt = "Turing"

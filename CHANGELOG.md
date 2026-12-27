@@ -38,6 +38,14 @@
     tolerances; `solve_options = (; dt = ...)` overrides the first step.
   - Only forward-mode AD (`AutoForwardDiff`) is supported in v1.
 
+- Steady MSMPR gradients use the implicit function theorem: the tank relaxes on
+  primal values and one linear solve at the steady state gives the derivatives,
+  in direct solves and in `SteadyMode` estimation. A gradient now costs about one
+  steady solve, 2 to 6 times less than before. `callback_factory` receives the
+  primal ODE problem, and a failed dual solve carries primal values. Dual numbers
+  in run conditions still differentiate the whole relaxation. Derivatives that
+  the steady state does not determine are returned as `NaN` with a warning. The
+  method is in a package extension that loads with ForwardDiff.
 - The default steady relaxation horizon is 250 residence times instead of 100, so
   slowly damped oscillations converge. Candidates that never settle take up to
   2.5 times longer; set `relaxation_horizon` to shorten them.

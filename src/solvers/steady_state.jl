@@ -261,20 +261,49 @@ _steady_population_scale(problem, state, reference_scales, ::SharedDensityPeakSc
 _steady_population_scale(problem, state, reference_scales, ::PerComponentScaling) =
     zero(eltype(reference_scales))
 
+"""Positive scale of state component `i`: the shared peak for a mesh population block, else its own magnitude."""
+@inline _steady_component_scale(state, reference_scales, state_index, population_range,
+                                population_scale, ::SharedDensityPeakScaling) =
+    state_index in population_range ? population_scale :
+        max(abs(state[state_index]), reference_scales[state_index], floatmin(Float64))
+@inline _steady_component_scale(state, reference_scales, state_index, population_range,
+                                population_scale, ::PerComponentScaling) =
+    max(abs(state[state_index]), reference_scales[state_index], floatmin(Float64))
+
 """`|residual[i]|` times the residence time over the state scale of component `i`."""
 @inline function _steady_scaled_component(residual, state, reference_scales, state_index,
                                           population_range, population_scale,
-                                          ::SharedDensityPeakScaling, residence_time)
-    scale = state_index in population_range ? population_scale :
-        max(abs(state[state_index]), reference_scales[state_index], floatmin(Float64))
+                                          population_scaling::AbstractSteadyPopulationScaling,
+                                          residence_time)
+    scale = _steady_component_scale(state, reference_scales, state_index, population_range,
+                                    population_scale, population_scaling)
     return abs(residual[state_index]) * residence_time / scale
 end
-@inline function _steady_scaled_component(residual, state, reference_scales, state_index,
-                                          population_range, population_scale,
-                                          ::PerComponentScaling, residence_time)
-    scale = max(abs(state[state_index]), reference_scales[state_index], floatmin(Float64))
-    return abs(residual[state_index]) * residence_time / scale
+
+"""
+    _steady_state_scales(problem, ode_problem, state)
+
+Positive magnitude of every component of a steady `state`, which scales the
+linear system of its derivatives. Every component takes its own magnitude;
+mesh densities below machine epsilon of the population peak are roundoff and
+take that floor. A component that is zero, as in an empty tank, takes 1: any
+smaller scale would overflow the scaled equations. User `residual_scales` set
+only the convergence test.
+"""
+function _steady_state_scales(problem, ode_problem, state)
+    reference_scales = _steady_state_reference_scales(problem, ode_problem, nothing)
+    population_range = _population_state_range(problem)
+    component_scales = [_steady_component_scale(state, reference_scales, state_index, population_range,
+                                                zero(eltype(reference_scales)), PerComponentScaling())
+                        for state_index in eachindex(state, reference_scales)]
+    population_scales = @view component_scales[population_range]
+    population_scales .= max.(population_scales, _steady_population_floor(problem.solver, population_scales))
+    smallest_scale = floatmin(Float64) / eps(Float64)
+    return map(scale -> scale > smallest_scale ? scale : one(scale), component_scales)
 end
+_steady_population_floor(solver::AbstractMomentSolver, population_scales) = zero(eltype(population_scales))
+_steady_population_floor(solver::AbstractDiscretisedSolver, population_scales) =
+    eps(Float64) * maximum(population_scales)
 
 """
     _steady_rhs_buffer(ode_problem)
@@ -473,6 +502,41 @@ function _steady_relaxation_solve(problem::DiscretisedProblem, ode_problem,
                                 solve_options::NamedTuple = (;),
                                 callback_factory = nothing,
                                 reconstruction_failure_handler = nothing)
+    relax_to_steady(candidate_ode_problem) = _relax_to_steady(problem, candidate_ode_problem, algorithm;
+        steady_settings, solve_options, callback_factory)
+    assemble_steady(steady_relaxation, equilibrium_sample) = _assemble_steady_result(
+        problem, steady_relaxation, equilibrium_sample, reconstruction_failure_handler)
+    scalar_type = promote_type(eltype(ode_problem.u0), _parameter_eltype(ode_problem.p))
+    return _differentiated_steady_result(scalar_type, relax_to_steady, assemble_steady, problem, ode_problem)
+end
+
+"""
+    _differentiated_steady_result(scalar_type, relax_to_steady, assemble_steady, problem, ode_problem)
+
+Steady result of `ode_problem` for states of `scalar_type`. This method relaxes
+the ODE in that number type. For ForwardDiff duals, `CriSToolForwardDiffExt`
+relaxes the primal ODE and adds the derivatives at the steady state from the
+implicit function theorem. Dual numbers exist only when ForwardDiff is loaded,
+and that also loads the extension.
+
+`relax_to_steady(ode_problem)` integrates to the steady state, and
+`assemble_steady(steady_relaxation, equilibrium_sample)` builds the result from
+a one-sample ODE solution of `steady_relaxation.ode_problem`.
+"""
+_differentiated_steady_result(scalar_type::Type, relax_to_steady, assemble_steady, problem, ode_problem) =
+    _relaxed_steady_result(relax_to_steady(ode_problem), assemble_steady)
+
+function _relaxed_steady_result(steady_relaxation, assemble_steady)
+    raw_solution = steady_relaxation.raw_solution
+    final_sample_index = lastindex(raw_solution.u)
+    return assemble_steady(steady_relaxation,
+        SciMLBase.solution_slice(raw_solution, final_sample_index:final_sample_index))
+end
+
+"""Integrate `ode_problem` until its scaled residual converges or the relaxation horizon ends."""
+function _relax_to_steady(problem::DiscretisedProblem, ode_problem, algorithm;
+                          steady_settings::_SteadyRelaxationSettings, solve_options::NamedTuple,
+                          callback_factory)
     start_time, original_end_time = ode_problem.tspan
     horizon = something(steady_settings.relaxation_horizon, original_end_time - start_time)
     steady_settings.minimum_relaxation <= horizon ||
@@ -507,21 +571,25 @@ function _steady_relaxation_solve(problem::DiscretisedProblem, ode_problem,
     raw_solution = _solve_crystallisation_ode(
         problem, active_ode_problem, algorithm, [end_time]; solve_options = steady_solve_options,
         callback_factory = combined_callback_factory)
+    return (; ode_problem = active_ode_problem, raw_solution, steady_settings, steady_solve_options,
+              residual_limit, residence_time, reference_scales, population_scaling)
+end
 
-    final_ode_state = raw_solution.u[end]
+"""Check a one-sample `equilibrium_sample` of a finished relaxation and build its steady result."""
+function _assemble_steady_result(problem::DiscretisedProblem, steady_relaxation, equilibrium_sample,
+                                 reconstruction_failure_handler)
+    (; steady_settings, residual_limit, reference_scales, population_scaling) = steady_relaxation
+    final_ode_state = only(equilibrium_sample.u)
     raw_state = collect(final_ode_state)
-    final_time = raw_solution.t[end]
+    final_time = only(equilibrium_sample.t)
     residual, scaled_residual = _steady_scaled_residual(
-        problem, active_ode_problem, final_ode_state, raw_solution.prob.p, final_time,
-        residence_time, reference_scales, population_scaling)
+        problem, steady_relaxation.ode_problem, final_ode_state, equilibrium_sample.prob.p, final_time,
+        steady_relaxation.residence_time, reference_scales, population_scaling)
     scaled_residual_norm = maximum(scaled_residual)
-    solver_success = SciMLBase.successful_retcode(raw_solution.retcode)
+    solver_success = SciMLBase.successful_retcode(equilibrium_sample.retcode)
     converged = solver_success && all(isfinite, scaled_residual) &&
                 scaled_residual_norm <= residual_limit
 
-    final_sample_index = lastindex(raw_solution.u)
-    equilibrium_sample = SciMLBase.solution_slice(raw_solution,
-        final_sample_index:final_sample_index)
     return _on_reconstructed(_reconstruct_solution(problem, equilibrium_sample),
                              reconstruction_failure_handler, equilibrium_sample) do physical_result
         density_diagnostics = _steady_population_density_diagnostics(problem.solver, problem, raw_state)
@@ -543,15 +611,15 @@ function _steady_relaxation_solve(problem::DiscretisedProblem, ode_problem,
                         balance_valid,
                         equilibrium_time = final_time,
                         ode_final_state = raw_state,
-                        integration_options = steady_solve_options,
+                        integration_options = steady_relaxation.steady_solve_options,
                         solver_success,
-                        ode_retcode = raw_solution.retcode)
+                        ode_retcode = equilibrium_sample.retcode)
 
         return CrystallisationSteadyStateSolution(physical_result, _equilibrium_values(physical_result),
                                                    residual, scaled_residual,
                                                    hydraulics, product, diagnostics,
-                                                   raw_solution.stats,
-                                                   _steady_retcode(raw_solution.retcode, converged,
+                                                   equilibrium_sample.stats,
+                                                   _steady_retcode(equilibrium_sample.retcode, converged,
                                                                    physical_valid, balance_valid))
     end
 end
@@ -614,6 +682,11 @@ The result's `retcode` reports the outcome; when it is unsuccessful
 the direct solve throws `SteadyStateConvergenceError`, which carries the
 unsuccessful result and its diagnostics. `steady.equilibrium` holds the
 equilibrium values (`steady.equilibrium.concentration`, `.d43`).
+
+With ForwardDiff dual numbers in `problem.p`, the relaxation runs on primal
+values and the derivatives come from one linear solve at the steady state, so a
+gradient costs about one steady solve. `callback_factory` then receives the
+primal ODE problem, and a failed solve carries primal values.
 
 Opaque time profiles and user-defined kinetics require
 `CrystallisationSteadyStateProblem(problem; autonomous = true)` as an explicit

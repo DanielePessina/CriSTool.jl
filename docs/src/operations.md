@@ -134,6 +134,32 @@ nucleation and growth can need well over 100 residence times. Parameter values
 whose tank never settles use the whole horizon, so a fit that visits many of
 them runs faster with a shorter `relaxation_horizon`.
 
+### Gradients of steady solves
+
+ForwardDiff derivatives with respect to the kinetic values `p` do not
+differentiate the relaxation. The tank relaxes with ordinary numbers, and the
+derivatives of the steady state `f(u, p) = 0` come from one linear solve,
+`(∂f/∂u) du = -(∂f/∂p) dp`. A gradient therefore costs about one steady solve.
+This holds for a direct `solve` of a `CrystallisationSteadyStateProblem` and for
+`SteadyMode` estimation, with every solver and for second derivatives. There is
+nothing to configure.
+
+- **Run conditions.** Dual numbers in the feed, solubility or other settings
+  outside `p` still differentiate the whole relaxation, which is several times
+  slower. They need `p` in the same dual number type, even with zero derivatives.
+- **States that depend on the path.** The equations at the steady state do not
+  fix, for example, a solvent variable with zero rate. The linear system is then
+  singular, and the relaxation is differentiated instead. If those derivatives
+  have not settled when the relaxation stops, they are returned as `NaN` with a
+  warning. A longer `minimum_relaxation` lets them settle.
+- **Nearly empty mesh tanks.** `FiniteVol` and `WENO` test convergence against
+  the peak density, so the few largest crystals converge last. With almost no
+  solids (below about 1e-9 kg/m³), the default tolerances leave errors up to
+  about 2e-4 of the size itself in the derivatives of `d43` and the quantiles
+  with respect to the logarithm of a parameter. A tighter `reltol` reduces the
+  error roughly in proportion, and `minimum_relaxation` of 100 residence times
+  removes it.
+
 Mesh density checks allow undershoots within 128 machine epsilons of the
 population peak. The raw values are preserved; accepted undershoots have status
 `:roundoff_negative_number_density`, with their minimum, peak, tolerance and
