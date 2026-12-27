@@ -501,7 +501,9 @@ _dense_save_times(save_times::Vector{Float64}, dense_solution) =
     isempty(save_times) ? copy(dense_solution.t) : _reached_save_times(save_times, dense_solution)
 function _dense_save_times(save_step::Float64, dense_solution)
     start_time, end_time = dense_solution.prob.tspan
-    reached_times = _reached_save_times(collect(start_time:save_step:end_time), dense_solution)
+    # OrdinaryDiffEq's own grid; `start_time:save_step:end_time` can round to other times.
+    step_times = [start_time; (start_time + save_step):save_step:end_time]
+    reached_times = _reached_save_times(step_times, dense_solution)
     return unique!(push!(reached_times, last(dense_solution.t)))
 end
 function _reached_save_times(save_times::Vector{Float64}, dense_solution)

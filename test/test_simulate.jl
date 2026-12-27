@@ -75,6 +75,16 @@ simulate_solve(model, conditions, solver; saveat, problem_settings...) =
         @test saved_dense.t == saved_only.t
         @test saved_dense.retcode === saved_only.retcode
     end
+    # Steps and spans whose save grid rounds differently when it is built from t0 instead of t0 + step.
+    for (rounding_span, rounding_step, rounding_options) in (((0.7, 1000.0), 0.1, (; maxiters = 3)),
+            ((0.3, 10.200000000000001), 0.3, (;)), ((0.0, 7.7700000000000005), 0.01, (;)))
+        rounding_problem = remake(translation_problem_dense; tspan = rounding_span)
+        rounding_times = map((false, true)) do keep_dense
+            solve(rounding_problem, MoM(); saveat = rounding_step, solve_options = rounding_options,
+                dense = keep_dense).t
+        end
+        @test rounding_times[1] == rounding_times[2]
+    end
     # A step saveat keeps the last state an interrupted solve reached; a list of times does not add one.
     # The reached state is on the closed form: µ1 = µ0 (15 µm + G t) for the uniform [10, 20] µm seed.
     for keep_dense in (false, true)
