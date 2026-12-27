@@ -2,8 +2,18 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
+
+# Lets julia-actions/cache delete the caches it replaces.
+permissions:
+  actions: write
+  contents: read
+
+env:
+  # Runners have different CPUs, and Julia rejects cached code built for another
+  # one. Build for a baseline plus AVX2 instead, as SciML does.
+  JULIA_CPU_TARGET: generic;haswell,-rdrnd,clone_all
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -18,8 +28,9 @@ jobs:
       matrix:
         # The julia = "^1.10" floor in Project.toml is validated by this
         # matrix; a fresh resolution per version picks deps compatible with
-        # that Julia (Manifest.toml is gitignored).
-        version: ['1.10', '1.11', '1.12', '1.13']
+        # that Julia (Manifest.toml is gitignored). Pull requests test the
+        # oldest and newest versions; pushes to dev and main test all four.
+        version: ${{ fromJSON(github.event_name == 'pull_request' && '["1.10", "1.13"]' || '["1.10", "1.11", "1.12", "1.13"]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
@@ -28,6 +39,8 @@ jobs:
       - uses: julia-actions/cache@v3
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
+        with:
+          coverage: false
 
   static:
     name: Static and allocation checks
@@ -42,9 +55,11 @@ jobs:
       - uses: julia-actions/julia-runtest@v1
         with:
           test_args: static
+          coverage: false
 
   jet:
     name: JET package report (non-blocking)
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:

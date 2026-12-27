@@ -14,7 +14,8 @@ julia --project=. -e 'using Pkg; Pkg.instantiate()'
 ```
 
 `Manifest.toml` is not tracked. Every checkout resolves its own dependencies
-from `Project.toml`, and CI does the same on Julia 1.10 to 1.13.
+from `Project.toml`, and CI does the same: on Julia 1.10 and 1.13 for pull
+requests, and on 1.10 to 1.13 after a merge into `dev` or `main`.
 
 ### Persistent REPL with Revise
 
