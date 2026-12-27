@@ -12,6 +12,10 @@ permissions:
   pull-requests: read
   statuses: write
 
+env:
+  # Keeps cached code usable on runners with different CPUs; see CI.yml.
+  JULIA_CPU_TARGET: generic;haswell,-rdrnd,clone_all
+
 jobs:
   deploy:
     name: Build and deploy documentation
@@ -22,6 +26,8 @@ jobs:
         with:
           version: '1.12'
       - uses: julia-actions/cache@v3
+        with:
+          cache-name: julia-cache-avx2;workflow=${{ github.workflow }};job=${{ github.job }}
       - name: Instantiate documentation environment
         run: julia --project=docs -e 'using Pkg; Pkg.instantiate()'
       - name: Build and deploy VitePress documentation
