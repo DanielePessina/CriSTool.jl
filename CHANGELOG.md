@@ -38,6 +38,10 @@
     tolerances; `solve_options = (; dt = ...)` overrides the first step.
   - Only forward-mode AD (`AutoForwardDiff`) is supported in v1.
 
+- The default steady relaxation horizon is 250 residence times instead of 100, so
+  slowly damped oscillations converge. Candidates that never settle take up to
+  2.5 times longer; set `relaxation_horizon` to shorten them.
+
 - Estimation follows the SciML problem/solve pattern: `EstimationProblem(model,
   experiments; bounds, priors, loss, solver, ...)` replaces `OptimisationSpec`,
   `BayesianSpec`, `ABCSpec` and `prepare_fit`, and `solve(problem, alg)` replaces
@@ -139,7 +143,7 @@
   User kinetic errors during mesh boundary post-processing still propagate.
   Mesh steady results preserve and report machine-roundoff undershoots while
   rejecting larger negative populations.
-- Direct and prepared steady workflows share the 100-residence-time relaxation
+- Direct and prepared steady workflows share one default relaxation
   budget; unsupported steady reactor configurations reject during preparation.
   Convergence saves the actual equilibrium after extinction events, and steady
   observables contain only that final sample even when callbacks save events.

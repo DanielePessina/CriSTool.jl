@@ -449,8 +449,10 @@ function _steady_product_diagnostics(problem, raw_state, physical_result,
     return hydraulics, product, balance
 end
 
+# Growth and nucleation feedback can damp slowly: lysozyme cases on 200-cell meshes need
+# up to about 180 residence times. A candidate that never settles costs this whole horizon.
 _default_steady_relaxation_horizon(problem) =
-    100.0 * (problem.operation.volume / operation_flows(problem.operation, 0.0).inflow)
+    250.0 * (problem.operation.volume / operation_flows(problem.operation, 0.0).inflow)
 
 """
     _steady_relaxation_solve(problem, ode_problem, algorithm;
@@ -599,7 +601,7 @@ _steady_initial_problem(discretised_problem::DiscretisedProblem, initial_guess::
 Integrate the generated ODE of `solver` and stop early only when the scaled
 full-state RHS residual is within `reltol + abstol`.
 
-- `relaxation_horizon` (s): longest relaxation time; `nothing` uses 100
+- `relaxation_horizon` (s): longest relaxation time; `nothing` uses 250
   residence times.
 - `minimum_relaxation` (s): earliest time at which the residual stop may fire.
 - `reltol`, `abstol`: steady residual tolerances, as in SciML's `DynamicSS`;

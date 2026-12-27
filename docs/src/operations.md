@@ -128,8 +128,11 @@ residual tolerances, as in SciML's `DynamicSS`; integrator tolerances belong to
 the solver), `residual_scales` and `balance_reltol`. `autonomous` and the
 initial guess `u0` (a complete state in the solver's layout) are keywords of
 `CrystallisationSteadyStateProblem`. The default relaxation horizon is
-`100 × residence time` for direct solving and prepared steady inference;
-`reltol`/`abstol` default to `1e-10`/`1e-12`.
+`250 × residence time` for direct solving and prepared steady inference;
+`reltol`/`abstol` default to `1e-10`/`1e-12`. Slowly damped oscillations of
+nucleation and growth can need well over 100 residence times. Parameter values
+whose tank never settles use the whole horizon, so a fit that visits many of
+them runs faster with a shorter `relaxation_horizon`.
 
 Mesh density checks allow undershoots within 128 machine epsilons of the
 population peak. The raw values are preserved; accepted undershoots have status

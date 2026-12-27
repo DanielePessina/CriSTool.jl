@@ -62,8 +62,8 @@ steady_transient_problem(model, conditions) = CrystallisationProblem(model, cond
     @test_throws ArgumentError solve(autonomous_washout, MoM(); residual_scales = [1.0, 0.0])
     @test_throws ArgumentError SteadyMode(reltol = -1.0)
     @test_throws MethodError solve(autonomous_washout, MoM(); residual_reltol = 1e-8)
-    # The default horizon is 100 residence times (1000 s here).
-    @test_throws ArgumentError solve(autonomous_washout, MoM(); minimum_relaxation = 1_000.1)
+    # The default horizon is 250 residence times (2500 s here).
+    @test_throws ArgumentError solve(autonomous_washout, MoM(); minimum_relaxation = 2_500.1)
     # An initial guess is a complete state in the solver's layout.
     @test_throws ArgumentError solve(CrystallisationSteadyStateProblem(washout_problem; u0 = [8.0],
         autonomous = true), MoM())
@@ -139,6 +139,15 @@ end
             end
         end
     end
+end
+
+@testset "Slowly damped feedback converges within the default horizon" begin
+    # B = B0 C^4 with constant G and C* = 1: C - C* obeys (1 + s)^4 = -4 (Cf - C*) / C* = -2 in
+    # residence times, so it decays as exp(-0.159 t / tau) and 1e-10 takes about 145 tau.
+    damped_steady = solve(CrystallisationSteadyStateProblem(steady_transient_problem(
+        steady_feedback_model(), steady_feedback_conditions()); autonomous = true), MoM())
+    @test 100 * steady_residence_time < damped_steady.equilibrium.t < 250 * steady_residence_time
+    @test damped_steady.equilibrium.concentration ≈ 1.0 rtol = 1e-8
 end
 
 @testset "Steady fit recovers growth from equilibrium data" begin

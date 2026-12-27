@@ -66,5 +66,15 @@ const fixture_lysozyme_conditions = RunConditions(temperature = 293.15, concentr
 fixture_clear_feed(; concentration = 2.0) = CrystallisationFeed(; concentration)
 fixture_msmpr(; volume = 2.0, inflow = 0.2, feed = fixture_clear_feed()) =
     MSMPROperation(; volume, inflow, feed)
+# MSMPR (tau = 10 s) whose nucleation responds to supersaturation: B = birth_rate * C^4, constant G.
+# The solute balance C = Cf - 6 rho kv B G^3 tau^4 has the root C = 1 for Cf = 1.5 and these
+# defaults, and differentiating it gives dC / dln(birth_rate) = -0.5 / (1 + 4 * 0.5) = -1/6,
+# dC / dln(speed) = 3 * (-1/6) = -1/2 and dC / dCf = 1/3.
+const steady_feedback_birth_rate = 0.5 / (6 * 1000.0 * (0.2e-6)^3 * 10.0^4)
+steady_feedback_model() = CrystallisationModel(fixture_system; growth = fixture_constant_growth(speed = 0.2),
+    nucleation = CallableNucleation((rate_values, rate_context) -> rate_values.birth_rate *
+            solvent_state(rate_context).concentration^4; parameters = (; birth_rate = steady_feedback_birth_rate)))
+steady_feedback_conditions(; feed_concentration = 1.5) = RunConditions(temperature = 298.15, concentration = 1.0,
+    operation = fixture_msmpr(feed = fixture_clear_feed(concentration = feed_concentration)))
 fixture_fed_batch(; initial_volume = 2.0, inflow = 0.5, feed = fixture_clear_feed()) =
     FedBatchOperation(; initial_volume, inflow, feed)

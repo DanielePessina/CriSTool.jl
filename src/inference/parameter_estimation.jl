@@ -30,7 +30,7 @@ numeric. `autonomous` is the declaration of
 `CrystallisationSteadyStateProblem` (callable kinetic laws need
 `autonomous = true`); the other keywords are those of the steady `solve`,
 with the same defaults: without `relaxation_horizon`, each run relaxes for up to
-100 residence times.
+250 residence times.
 """
 struct SteadyMode <: AbstractSimulationMode
     autonomous::Bool
