@@ -75,6 +75,18 @@ simulate_solve(model, conditions, solver; saveat, problem_settings...) =
         @test saved_dense.t == saved_only.t
         @test saved_dense.retcode === saved_only.retcode
     end
+    # A step saveat keeps the last state an interrupted solve reached; a list of times does not add one.
+    # The reached state is on the closed form: µ1 = µ0 (15 µm + G t) for the uniform [10, 20] µm seed.
+    for keep_dense in (false, true)
+        interrupted_step = solve(translation_problem_dense, MoM(); saveat = 30.0, solve_options = (; maxiters = 3),
+            dense = keep_dense)
+        reached_time = interrupted_step.t[end]
+        @test interrupted_step.t[1] == 0.0 && 0.0 < reached_time < 30.0
+        reached_moments = interrupted_step[:moments][:, end]
+        @test reached_moments[2] / reached_moments[1] ≈ 15e-6 + 1e-8 * reached_time rtol = 1e-9
+        @test solve(translation_problem_dense, MoM(); saveat = [0.0, 50.0], solve_options = (; maxiters = 3),
+            dense = keep_dense).t == [0.0]
+    end
     dense_moments = solve(translation_problem_dense, MoM(); dense = true)
     @test dense_moments(37.5, :concentration) ≈ fixture_translation_concentration(37.5) rtol = 1e-9
     # Interpolated moments agree with a solve that saves at the same time.
