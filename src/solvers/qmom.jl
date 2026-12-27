@@ -945,7 +945,7 @@ function _qmom_inversion_failure(::StageMomentInversion, moment_values::SVector{
     representative_length = second_moment / first_moment
     isfinite(representative_length) &&
         representative_length >= solver.minimum_size || throw(failure)
-    diagnostic = QMOMInversionDiagnostics{T}(:stage_deflated,
+    diagnostic = QMOMInversionDiagnostics{T}(QuadratureStatus.Deflated,
                                              1,
                                              representative_length,
                                              first_moment,
