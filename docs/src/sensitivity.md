@@ -60,6 +60,9 @@ local_sensitivities = ForwardDiff.jacobian(concentration_of,
     collect(kinetic_parameter_vector(problem)))
 ```
 
+Steady MSMPR solves are differentiated the same way, at about the cost of one
+solve; see [Gradients of steady solves](operations.md#Gradients-of-steady-solves).
+
 ## Sobol indices
 
 Generate two quasi-random design matrices over the bounds and pass them to

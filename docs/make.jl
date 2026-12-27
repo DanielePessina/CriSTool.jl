@@ -50,7 +50,9 @@ makedocs(
     ],
     checkdocs = :exports,
     checkdocs_ignored_modules = [CriSTool.KissABC],
-    linkcheck_ignore = [r"^https://github\.com/DanielePessina/CriSTool.jl/blob/main/examples/"],
+    # GitHub rate-limits the LICENSE link in CI (status 429), which fails the build.
+    linkcheck_ignore = [r"^https://github\.com/DanielePessina/CriSTool.jl/blob/main/examples/",
+                        r"^https://github\.com/DanielePessina/CriSTool\.jl/blob/main/LICENSE$"],
     linkcheck = true,
 )
 

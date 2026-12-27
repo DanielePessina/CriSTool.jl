@@ -175,9 +175,11 @@ _reconstructed_or_throw(reconstructed) = reconstructed
 _reconstructed_or_throw(failure::ReconstructionFailure) =
     throw(_reconstruction_domain_error(failure))
 
-"""Whether a particle count is numerically empty, so its size ratios are zero."""
-_is_empty_moment_population(particle_count) =
-    particle_count >= zero(particle_count) && particle_count <= CRISTOOL_MOMENT_DENSITY_FLOOR
+"""
+Whether a particle count is numerically empty, so its size ratios are zero.
+Only the primal value decides, whatever derivatives a dual count carries.
+"""
+_is_empty_moment_population(particle_count) = 0.0 <= _qmom_primal(particle_count) <= CRISTOOL_MOMENT_DENSITY_FLOOR
 
 """`ReconstructionFailure` when the size ratio `numerator / denominator` is undefined, else `nothing`."""
 function _moment_size_ratio_failure(numerator, denominator, particle_count)

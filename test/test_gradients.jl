@@ -193,6 +193,170 @@ end
         DI.AutoFiniteDifferences(FiniteDifferences.central_fdm(5, 1; max_range = 1e-3)), [steady_speed]) rtol = 2e-4
 end
 
+# The feedback MSMPR of fixtures.jl in logarithmic (birth rate, speed) coordinates.
+const steady_gradient_values = [steady_feedback_birth_rate, 0.2]
+function steady_feedback_solve(log_factors, steady_solver; conditions = steady_feedback_conditions(), solve_settings...)
+    feedback_problem = remake(CrystallisationProblem(steady_feedback_model(), conditions, (0.0, 1.0));
+        p = steady_gradient_values .* exp.(log_factors))
+    return solve(CrystallisationSteadyStateProblem(feedback_problem; autonomous = true), steady_solver; solve_settings...)
+end
+
+@testset "Steady solve: gradient and Hessian equal the feedback closed form" begin
+    # Cf - C = 0.5 exp(q) C^4 with q = z1 + 3 z2, so dC/dq = -(Cf - C) C / (4 Cf - 3 C): -1/6 at
+    # C = 1. d43 = 4 G tau does not depend on the birth rate.
+    log_weights = [1.0, 3.0]
+    for steady_solver in (MoM(), QMOM())
+        steady_values = DI.jacobian(gradient_forward_backend, zeros(2)) do log_factors
+            steady = steady_feedback_solve(log_factors, steady_solver)
+            [steady.equilibrium.concentration, 1e6 * steady.equilibrium.d43,
+                steady.product.dissolved_solute_flow, steady.solution.concentration[1]]
+        end
+        # d43 = 8 µm and dissolved flow Q C with Q = 0.2 m³/s.
+        @test steady_values ≈ [-1/6 -0.5; 0.0 8.0; -0.2/6 -0.1; -1/6 -0.5] rtol = 1e-7
+    end
+    # Differentiating dC/dq again gives zero at C = 1, so take C = 1.2: dC/dq = -0.15 and
+    # d2C/dq2 = 0.1875 * -0.15 = -0.028125.
+    hessian_point = [log(0.3 / (0.5 * 1.2^4)), 0.0]
+    concentration_hessian = ForwardDiff.hessian(log_factors ->
+        steady_feedback_solve(log_factors, MoM()).equilibrium.concentration, hessian_point)
+    @test concentration_hessian ≈ -0.028125 * log_weights * log_weights' rtol = 1e-6
+end
+
+@testset "Steady WENO gradient equals finite differences" begin
+    mesh_solver = WENO(meshsize = 40, lmax = 40e-6)
+    mesh_values_of(log_factors) = (steady = steady_feedback_solve(log_factors, mesh_solver);
+        [steady.equilibrium.concentration, 1e6 * steady.equilibrium.d43, 1e6 * steady.equilibrium.d50q])
+    # No warnings: the state Jacobian fits the mesh caches.
+    forward_jacobian = @test_logs min_level = Base.CoreLogging.Warn DI.jacobian(mesh_values_of,
+        gradient_forward_backend, zeros(2))
+    @test forward_jacobian ≈ DI.jacobian(mesh_values_of,
+        DI.AutoFiniteDifferences(FiniteDifferences.central_fdm(5, 1; max_range = 3e-3)), zeros(2)) rtol = 1e-6
+end
+
+@testset "Steady gradient at an empty tank" begin
+    # The solids are 1000 * 6 (G tau)^3 B tau kg/m³. Without nucleation (B = 0, G tau = 2 µm) every
+    # moment is zero, yet dC/dB = -4.8e-13, and dC/dG = 0.
+    empty_tank_conditions = RunConditions(temperature = 298.15, concentration = 1.0,
+        operation = fixture_msmpr(feed = fixture_clear_feed(concentration = 1.0)))
+    empty_tank_problem = CrystallisationProblem(fixture_translation_model(speed = 0.2,
+        nucleation = fixture_constant_nucleation(birth_rate = 0.0)), empty_tank_conditions, (0.0, 1.0))
+    empty_tank_gradient = DI.gradient(gradient_forward_backend, [0.0, 0.2]) do trial_values
+        solve(CrystallisationSteadyStateProblem(remake(empty_tank_problem; p = trial_values); autonomous = true),
+            MoM()).equilibrium.concentration
+    end
+    @test empty_tank_gradient ≈ [-4.8e-13, 0.0] rtol = 1e-7
+end
+
+@testset "Steady gradients relax primal numbers, not duals" begin
+    relaxed_number_types = Type[]
+    recording_factory = ode_problem -> (push!(relaxed_number_types, eltype(ode_problem.p)); nothing)
+    # Direct solve.
+    concentration_gradient = DI.gradient(log_factors -> steady_feedback_solve(log_factors, MoM();
+        callback_factory = recording_factory).equilibrium.concentration, gradient_forward_backend, zeros(2))
+    @test concentration_gradient ≈ [-1/6, -1/2] rtol = 1e-7
+    @test relaxed_number_types == [Float64]
+    # Prepared estimation: d/dspeed (C - y)^2 / (2 var) = (C - y) / var * dC/dspeed, dC/dspeed = -0.5 / 0.2.
+    empty!(relaxed_number_types)
+    feedback_experiment = CrystallisationExperiment(observables = (concentration = Observable(time = [0.0],
+        mean = [0.9], variance = [0.01]),), conditions = steady_feedback_conditions(), exp_id = 1)
+    feedback_estimation = EstimationProblem(steady_feedback_model(), [feedback_experiment];
+        bounds = (growth = (speed = (0.1, 0.3),),), callback_factory = recording_factory, mode = SteadyMode(autonomous = true))
+    @test only(DI.gradient(trial -> loss(feedback_estimation, trial), gradient_forward_backend, [0.2])) ≈ -25.0 rtol = 1e-7
+    @test all(==(Float64), relaxed_number_types)
+    # The feed concentration is not in p, so its derivative still comes from a dual relaxation.
+    empty!(relaxed_number_types)
+    feed_derivative = DI.derivative(gradient_forward_backend, 1.5) do feed_concentration
+        steady_feedback_solve(zeros(typeof(feed_concentration), 2), MoM(); callback_factory = recording_factory,
+            conditions = steady_feedback_conditions(; feed_concentration)).equilibrium.concentration
+    end
+    @test feed_derivative ≈ 1/3 rtol = 1e-7
+    @test only(relaxed_number_types) <: ForwardDiff.Dual
+end
+
+@testset "Dual steady solve that does not converge" begin
+    unconverged_error = try
+        DI.gradient(log_factors -> steady_feedback_solve(log_factors, MoM();
+            relaxation_horizon = 50.0).equilibrium.concentration, gradient_forward_backend, zeros(2))
+    catch caught_error
+        caught_error
+    end
+    @test unconverged_error isa SteadyStateConvergenceError
+    @test unconverged_error.solution.retcode == ReturnCode.MaxIters
+    # In a fit the candidate scores the constant penalty, which has zero gradient.
+    failed_experiment = CrystallisationExperiment(observables = (concentration = Observable(time = [0.0],
+        mean = [0.9], variance = [0.01]),), conditions = steady_feedback_conditions(), exp_id = 1)
+    failed_estimation = EstimationProblem(steady_feedback_model(), [failed_experiment];
+        bounds = (growth = (speed = (0.1, 0.3),),), mode = SteadyMode(autonomous = true, relaxation_horizon = 50.0))
+    @test loss(failed_estimation, [0.2]) == 1e6
+    @test DI.gradient(trial -> loss(failed_estimation, trial), gradient_forward_backend, [0.2]) == [0.0]
+end
+
+@testset "Steady state that keeps a path-dependent value" begin
+    # A tracer washes out as 2 exp(-t / tau) while `uptake` integrates speed * tracer without
+    # leaving the tank: uptake = 2 speed tau = 4, d uptake / d speed = 20. Its rate is zero for any
+    # uptake at the end, so the steady equations alone are singular.
+    uptake_conditions = RunConditions(temperature = 298.15, concentration = 1.0, solvent = (tracer = 2.0, uptake = 0.0),
+        operation = fixture_msmpr(feed = CrystallisationFeed(concentration = 1.0, solvent_state = (tracer = 0.0,),
+            transport = (configured_run, numerical_state, clock_time, feed_values, inflow, volume) ->
+                (tracer = -inflow / volume * solvent_state(configured_run, numerical_state).tracer, uptake = 0.0))))
+    uptake_dynamics(configured_run, numerical_state, clock_time, growth) =
+        (uptake = growth * 1e6 * solvent_state(configured_run, numerical_state).tracer,)
+    uptake_problem = CrystallisationProblem(fixture_translation_model(speed = 0.2,
+        nucleation = fixture_constant_nucleation(birth_rate = 3e5)), uptake_conditions, (0.0, 1.0);
+        solvent_dynamics = uptake_dynamics)
+    # State: five moments, concentration, tracer, uptake.
+    uptake_steady(trial_values, initial_state) = solve(CrystallisationSteadyStateProblem(
+        remake(uptake_problem; p = trial_values); autonomous = true, u0 = initial_state), MoM())
+    empty_state = [zeros(5); 1.0; 2.0; 0.0]
+    settled_uptake = uptake_steady([3e5, 0.2], empty_state)
+    @test settled_uptake.equilibrium.uptake ≈ 4.0 rtol = 1e-7
+    @test DI.derivative(trial_speed -> uptake_steady([3e5, trial_speed], empty_state).equilibrium.uptake, gradient_forward_backend, 0.2) ≈ 20.0 rtol = 1e-7
+
+    # Started from its own steady state, without tracer, the tank converges at once, before the crystal size has
+    # responded to the growth speed (d d43 / d speed = 40 µm). An unsettled derivative must not pass as a number.
+    settled_state = [settled_uptake.diagnostics.ode_final_state[1:end-2]; 0.0; 4.0]
+    undetermined = @test_logs (:warn, r"derivatives of a steady solve are undetermined") DI.derivative(
+        trial_speed -> uptake_steady([3e5, trial_speed], settled_state).equilibrium.d43,
+        gradient_forward_backend, 0.2)
+    @test isnan(undetermined)
+end
+
+@testset "Steady gradient of a washed-out tank warns" begin
+    # Seeds L0 ~ Uniform(10, 20) µm wash out with a clear feed while they grow: L = L0 + G t and
+    # d43 = m4 / m3 with m_k = E[(L0 + G t)^k], so d d43 / d(G t) = 4 - 3 m4 m2 / m3^2 at the reported time.
+    washout_problem = CrystallisationProblem(fixture_translation_model(speed = 0.02),
+        fixture_seeded_conditions(concentration = 2.0, operation = fixture_msmpr()), (0.0, 1.0))
+    washout_steady(speed) = solve(CrystallisationSteadyStateProblem(
+        remake(washout_problem; p = [speed]); autonomous = true), MoM()).equilibrium
+    remnant_gradient = @test_logs (:warn, r"crystalliser has washed out") DI.derivative(
+        speed -> 1e6 * washout_steady(speed).d43, gradient_forward_backend, 0.02)
+    remnant_time = washout_steady(0.02).t
+    remnant_moment(order) = fixture_uniform_moment(order, 0.02e-6 * remnant_time)
+    @test remnant_gradient ≈ (4 - 3 * remnant_moment(4) * remnant_moment(2) / remnant_moment(3)^2) *
+        remnant_time rtol = 1e-6
+end
+
+@testset "Steady $(nameof(typeof(mesh_solver))) feed-concentration gradient with seeded feed" for mesh_solver in (
+        FiniteVol(meshsize = 80, lmax = 80e-6), WENO(meshsize = 80, lmax = 80e-6))
+    # The feed crystals leave a thin tail of densities up to the mesh end, far below the peak.
+    feed_crystals = LogNormalInitialCrystals(mass_concentration = 0.3, d43 = 20e-6, geometric_std = 1.3)
+    seeded_feed_model = CrystallisationModel(CrystallisationSystem(saturation_model = ConstantSolubility(1.0),
+        crystal_density = 1000.0, volume_shape_factor = 1.0);
+        growth = EmpiricalGrowth(growth_coefficient = 5e-9, growth_order = 1.5))
+    function seeded_feed_values(feed_concentration; solve_settings...)
+        feed_conditions = RunConditions(temperature = 293.15, concentration = 2.0, crystals = feed_crystals,
+            operation = fixture_msmpr(inflow = 2.0 / 900.0,
+                feed = CrystallisationFeed(concentration = feed_concentration, crystals = feed_crystals)))
+        seeded_feed_problem = remake(CrystallisationProblem(seeded_feed_model, feed_conditions, (0.0, 1.0));
+            p = typeof(feed_concentration)[5e-9, 1.5])
+        steady = solve(CrystallisationSteadyStateProblem(seeded_feed_problem), mesh_solver; solve_settings...)
+        return [steady.equilibrium.concentration, 1e6 * steady.equilibrium.d43, 1e6 * steady.equilibrium.d50q]
+    end
+    @test DI.derivative(seeded_feed_values, gradient_forward_backend, 2.5) ≈ DI.derivative(
+        feed_concentration -> seeded_feed_values(feed_concentration; minimum_relaxation = 100 * 900.0),
+        DI.AutoFiniteDifferences(FiniteDifferences.central_fdm(5, 1; max_range = 1e-2)), 2.5) rtol = 1e-6
+end
+
 @testset "Rate-kernel gradients (length growth, binary moment sources)" begin
     kernel_mesh = [0.5e-6, 1.0e-6, 2.0e-6]
     kernel_problem = CriSTool.DiscretisedProblem(CrystallisationProblem(CrystallisationModel(
