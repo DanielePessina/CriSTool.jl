@@ -41,6 +41,9 @@ model is not mutated. Native backend diagnostics are retained. The ODE settings
 `solve(problem::CrystallisationProblem, solver)`. `problem_options` passes
 extra `CrystallisationProblem` settings to every run.
 
+If a callback changes the state exactly at a measurement time, such as a dose,
+that measurement is compared with the value just before the change.
+
 The algorithm decides the call, what it returns and which keywords it takes:
 
 | Algorithm | Selection | Call | Result | Keywords |
