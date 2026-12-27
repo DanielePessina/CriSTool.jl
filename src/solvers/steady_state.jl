@@ -516,8 +516,7 @@ _default_steady_relaxation_horizon(problem) =
 
 """
     _steady_relaxation_solve(problem, ode_problem, algorithm;
-                           steady_settings=_steady_relaxation_settings(), solve_options=(;),
-                           callback_factory=nothing)
+                           steady_settings=_steady_relaxation_settings(), ode_options=(;))
 
 Internal prepared-loss entry point. `ode_problem` is authoritative: in
 particular, its `p` may be a candidate-specific `ComponentArray` with Dual
@@ -530,11 +529,10 @@ template.
 function _steady_relaxation_solve(problem::DiscretisedProblem, ode_problem,
                                 algorithm;
                                 steady_settings::_SteadyRelaxationSettings = _steady_relaxation_settings(),
-                                solve_options::NamedTuple = (;),
-                                callback_factory = nothing,
+                                ode_options::NamedTuple = (;),
                                 reconstruction_failure_handler = nothing)
     relax_to_steady(candidate_ode_problem) = _relax_to_steady(problem, candidate_ode_problem, algorithm;
-        steady_settings, solve_options, callback_factory)
+        steady_settings, ode_options...)
     assemble_steady(steady_relaxation, equilibrium_sample) = _assemble_steady_result(
         problem, steady_relaxation, equilibrium_sample, reconstruction_failure_handler)
     scalar_type = promote_type(eltype(ode_problem.u0), _parameter_eltype(ode_problem.p))
@@ -566,8 +564,8 @@ end
 
 """Integrate `ode_problem` until its scaled residual converges or the relaxation horizon ends."""
 function _relax_to_steady(problem::DiscretisedProblem, ode_problem, algorithm;
-                          steady_settings::_SteadyRelaxationSettings, solve_options::NamedTuple,
-                          callback_factory)
+                          steady_settings::_SteadyRelaxationSettings, callback = nothing,
+                          callback_factory = nothing, ode_options...)
     start_time, original_end_time = ode_problem.tspan
     horizon = something(steady_settings.relaxation_horizon, original_end_time - start_time)
     steady_settings.minimum_relaxation <= horizon ||
@@ -587,22 +585,17 @@ function _relax_to_steady(problem::DiscretisedProblem, ode_problem, algorithm;
         steady_settings.minimum_relaxation, steady_settings.reltol, steady_settings.abstol,
         population_scaling)
 
-    combined_callback_factory = ode_problem_for_solve -> begin
-        custom_callback = callback_factory === nothing ? nothing :
-                          callback_factory(ode_problem_for_solve)
-        CallbackSet(convergence_callback, custom_callback)
-    end
     # A transient solver tolerance can be much looser than the requested
     # equilibrium residual. Steady relaxation defaults to consistent precision
-    # and a hydraulic step bound; explicit caller solve options still win.
-    steady_solve_options = merge((;
+    # and a hydraulic step bound; explicit caller options still win.
+    integration_options = merge((;
         reltol = min(problem.solver.reltol,
             residual_limit / (100 * sqrt(length(ode_problem.u0)))),
-        dtmax = residence_time / 4), solve_options)
+        dtmax = residence_time / 4), NamedTuple(ode_options))
     raw_solution = _solve_crystallisation_ode(
-        problem, active_ode_problem, algorithm, [end_time]; solve_options = steady_solve_options,
-        callback_factory = combined_callback_factory)
-    return (; ode_problem = active_ode_problem, raw_solution, steady_settings, steady_solve_options,
+        problem, active_ode_problem, algorithm, [end_time]; integration_options...,
+        callback = CallbackSet(convergence_callback, callback), callback_factory)
+    return (; ode_problem = active_ode_problem, raw_solution, steady_settings, integration_options,
               residual_limit, residence_time, reference_scales, population_scaling)
 end
 
@@ -642,7 +635,7 @@ function _assemble_steady_result(problem::DiscretisedProblem, steady_relaxation,
                         balance_valid,
                         equilibrium_time = final_time,
                         ode_final_state = raw_state,
-                        integration_options = steady_relaxation.steady_solve_options,
+                        steady_relaxation.integration_options,
                         solver_success,
                         ode_retcode = equilibrium_sample.retcode)
 
@@ -694,7 +687,7 @@ _steady_initial_problem(discretised_problem::DiscretisedProblem, initial_guess::
     solve(steady_problem::CrystallisationSteadyStateProblem, solver::AbstractSolver;
           relaxation_horizon=nothing, minimum_relaxation=0.0, reltol=1e-10, abstol=1e-12,
           residual_scales=nothing, balance_reltol=1e-5,
-          alg=nothing, solve_options=(;), callback_factory=nothing)
+          alg=nothing, callback=nothing, callback_factory=nothing, ode_options...)
         -> CrystallisationSteadyStateSolution
 
 Integrate the generated ODE of `solver` and stop early only when the scaled
@@ -703,10 +696,13 @@ full-state RHS residual is within `reltol + abstol`.
 - `relaxation_horizon` (s): longest relaxation time; `nothing` uses 250
   residence times.
 - `minimum_relaxation` (s): earliest time at which the residual stop may fire.
-- `reltol`, `abstol`: steady residual tolerances, as in SciML's `DynamicSS`;
-  the integrator tolerances belong to the solver and `solve_options`.
+- `reltol`, `abstol`: steady residual tolerances, as in SciML's `DynamicSS`.
+  The integrator takes `abstol` from the solver, and the smaller of the solver's
+  `reltol` and a value derived from the residual tolerances.
 - `residual_scales`: optional positive per-state residual scales.
 - `balance_reltol`: accepted relative total-API flow-balance error.
+- `callback`, `callback_factory` and other integrator keywords (`dtmax`,
+  `maxiters`, `tstops`, ...) act as in the transient `solve`.
 
 The result's `retcode` reports the outcome; when it is unsuccessful
 (relaxation horizon, residual, physical constraints or total-API flow balance)
@@ -716,8 +712,8 @@ equilibrium values (`steady.equilibrium.concentration`, `.d43`).
 
 With ForwardDiff dual numbers in `problem.p`, the relaxation runs on primal
 values and the derivatives come from one linear solve at the steady state, so a
-gradient costs about one steady solve. `callback_factory` then receives the
-primal ODE problem, and a failed solve carries primal values.
+gradient costs about one steady solve. Callbacks then see primal
+numbers, and a failed solve carries primal values.
 
 Opaque time profiles and user-defined kinetics require
 `CrystallisationSteadyStateProblem(problem; autonomous = true)` as an explicit
@@ -725,8 +721,9 @@ declaration that their behavior is time invariant. Batch and fed-batch
 problems remain transient `solve(problem, solver)` workflows.
 """
 function SciMLBase.solve(steady_problem::CrystallisationSteadyStateProblem, solver::AbstractSolver;
-                         alg = nothing, solve_options::NamedTuple = (;),
-                         callback_factory = nothing, relaxation_settings...)
+                         alg = nothing, solve_keywords...)
+    relaxation_settings, integrator_keywords = _split_steady_keywords(NamedTuple(solve_keywords))
+    ode_options = _checked_ode_options(integrator_keywords)
     steady_settings = _steady_relaxation_settings(; relaxation_settings...)
     transient_problem = steady_problem.problem
     discretised_problem = _steady_initial_problem(DiscretisedProblem(transient_problem, solver),
@@ -740,7 +737,39 @@ function SciMLBase.solve(steady_problem::CrystallisationSteadyStateProblem, solv
         solver, discretised_problem, (start_time, start_time + horizon), kinetic_values)
     steady = _steady_relaxation_solve(
         discretised_problem, ode_problem, something(alg, default_algorithm);
-        steady_settings, solve_options, callback_factory)
+        steady_settings, ode_options)
     SciMLBase.successful_retcode(steady) || throw(SteadyStateConvergenceError(steady))
     return steady
 end
+
+"""Split the keywords of a steady `solve` into relaxation settings and integrator options."""
+function _split_steady_keywords(solve_keywords::NamedTuple)
+    is_relaxation_setting = in(fieldnames(_SteadyRelaxationSettings))
+    return solve_keywords[filter(is_relaxation_setting, keys(solve_keywords))],
+           solve_keywords[filter(!is_relaxation_setting, keys(solve_keywords))]
+end
+
+const _CrystallisationEnsemble = EnsembleProblem{<:Union{CrystallisationProblem, CrystallisationSteadyStateProblem}}
+
+"""
+    solve(ensemble::EnsembleProblem, solver::AbstractSolver, ensemblealg=EnsembleThreads();
+          trajectories, batch_size=trajectories, solve_keywords...) -> EnsembleSolution
+
+Solve `trajectories` variations of a `CrystallisationProblem` with SciMLBase's
+ensemble machinery. `EnsembleProblem(problem; prob_func, output_func, reduction)`
+is SciML's own type: with SciMLBase 3, `prob_func(problem, ctx)` returns the
+problem of trajectory `ctx.sim_id`, usually by `remake`. `solve_keywords`
+(`saveat`, `reltol`, `callback`, ...) go to every `solve(problem, solver)`, and
+the solution of trajectory `i` is `ensemble_solution.u[i]`. `EnsembleThreads()`
+and `EnsembleSerial()` give identical trajectories: each solve builds its own
+caches. Give a callback with mutable state as a `callback_factory`, because all
+trajectories share one `callback`.
+
+A `CrystallisationSteadyStateProblem` works too; a trajectory that does not
+converge throws, as in its single `solve`.
+"""
+SciMLBase.solve(ensemble_problem::_CrystallisationEnsemble, solver::AbstractSolver,
+                ensemblealg::SciMLBase.BasicEnsembleAlgorithm; ensemble_keywords...) =
+    SciMLBase.__solve(ensemble_problem, solver, ensemblealg; ensemble_keywords...)
+SciMLBase.solve(ensemble_problem::_CrystallisationEnsemble, solver::AbstractSolver; ensemble_keywords...) =
+    solve(ensemble_problem, solver, EnsembleThreads(); ensemble_keywords...)

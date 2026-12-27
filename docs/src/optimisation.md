@@ -15,7 +15,8 @@ For Optimization.jl, pass for example `OptimizationOptimJL.LBFGS()` as `alg`:
 differentiates the loss and the remaining keywords go to the Optimization.jl
 `solve`. The objective is `loss(problem, selected_vector)` for advanced use.
 
-Keep algorithm search options separate from forward `solve_options`. The optimiser's own
-result remains available in `result.original`; check `successful_retcode(result)`
+Algorithm search options go to `solve`; integrator keywords go to
+`EstimationProblem`. So `maxiters` in `solve` limits the optimiser, and `maxiters`
+in `EstimationProblem` limits each simulation. The optimiser's own result remains available in `result.original`; check `successful_retcode(result)`
 before using `result.u` or `result.objective`. See
 [Parameter estimation](parameter-estimation.md) for the model workflow.

@@ -349,7 +349,7 @@ function _weno_cfl_callback(CryProblem::DiscretisedProblem, time_scalar_type::Ty
     cfl_step_callback = StepsizeLimiter(bounded_weno_cfl;
         safety_factor = one(time_scalar_type), cached_dtcache = zero(time_scalar_type))
     initialize_weno_cfl = (callback, numerical_state, simulation_time, integrator) -> begin
-        # Preserve an explicit solve_options.dtmax, even when a slower rate
+        # Preserve an explicit dtmax, even when a slower rate
         # would permit a larger CFL step later in the simulation.
         configured_dtmax[] = integrator.opts.dtmax
         cfl_step_callback.initialize(callback, numerical_state, simulation_time, integrator)

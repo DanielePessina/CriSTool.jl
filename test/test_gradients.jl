@@ -233,6 +233,20 @@ end
         DI.AutoFiniteDifferences(FiniteDifferences.central_fdm(5, 1; max_range = 3e-3)), zeros(2)) rtol = 1e-6
 end
 
+@testset "Gradient through a solve with a user callback" begin
+    # Doubling the solute at 50 s gives C(100) = 2 C1(50) + (C1(100) - C1(50)) = C1(50) + C1(100),
+    # where C1 is the undoubled closed form.
+    doubling_callback = CriSTool.DiscreteCallback((ode_state, elapsed_time, integrator) -> elapsed_time == 50.0,
+        integrator -> (integrator.u = Base.setindex(integrator.u, 2 * last(integrator.u), lastindex(integrator.u))))
+    doubled_problem = CrystallisationProblem(fixture_translation_model(), fixture_seeded_conditions(), (0.0, 100.0))
+    doubled_final(trial_values) = solve(remake(doubled_problem; p = trial_values), MoM(); saveat = [0.0, 100.0],
+        callback = doubling_callback, tstops = [50.0])[:concentration][end]
+    doubled_exact(speed) = fixture_translation_concentration(50.0; speed) + fixture_translation_concentration(100.0; speed)
+    @test doubled_final([0.02]) ≈ doubled_exact(0.02) rtol = 1e-9
+    @test only(DI.gradient(doubled_final, gradient_forward_backend, [0.02])) ≈
+          ForwardDiff.derivative(doubled_exact, 0.02) rtol = 1e-6
+end
+
 @testset "Steady gradient at an empty tank" begin
     # The solids are 1000 * 6 (G tau)^3 B tau kg/m³. Without nucleation (B = 0, G tau = 2 µm) every
     # moment is zero, yet dC/dB = -4.8e-13, and dC/dG = 0.

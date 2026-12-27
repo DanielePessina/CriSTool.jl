@@ -9,6 +9,7 @@ replaced. Solutions expose `sol.t`, `sol.retcode`, `successful_retcode(sol)` and
 ```@docs
 CrystallisationProblem
 solve(::CrystallisationProblem, ::AbstractSolver)
+solve(::CriSTool._CrystallisationEnsemble, ::AbstractSolver, ::CriSTool.SciMLBase.BasicEnsembleAlgorithm)
 remake(::CrystallisationProblem)
 CrystallisationSystem
 LysozymeSystem

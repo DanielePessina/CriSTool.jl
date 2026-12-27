@@ -123,11 +123,67 @@ MSMPR and fed-batch contracts. Supply `operation` to `RunConditions`.
 
 ## Advanced numerical control
 
-`solve(problem, solver; saveat, alg, solve_options, callback_factory)` shares
-the validated numerical solve policy with prepared fitting. `alg` replaces the
+`solve(problem, solver; ...)` takes the keywords of OrdinaryDiffEq: `reltol`,
+`abstol`, `tstops`, `maxiters`, `dtmax`, `callback` and so on. `alg` replaces the
 solver's default OrdinaryDiffEq algorithm (for example `alg = Rodas5P()` from
-its subpackage). Custom callbacks are constructed once per solve and compose
-with package callbacks. `crystallisation_odeproblem(problem, solver)` and
+its subpackage). `EstimationProblem` and `predict` take the same keywords and use
+them for every solve. A misspelt keyword is an error, and so is one that CriSTool
+sets itself, such as `save_idxs`.
+
+```julia
+using SciMLBase: DiscreteCallback
+
+# Dose 2 kg/m³ of solute at t = 1 h; `tstops` makes the integrator stop there.
+dose_solute!(integrator) =
+    integrator.u = Base.setindex(integrator.u, last(integrator.u) + 2.0, lastindex(integrator.u))
+dose = DiscreteCallback((u, t, integrator) -> t == 3600.0, dose_solute!)
+dosed_trajectory = solve(problem, MoM(); callback = dose, tstops = [3600.0], reltol = 1e-9)
+```
+
+A callback sees the solver's numerical state `integrator.u`: the population block
+(moments, quadrature or mesh cells), then the reactor volume of a fed-batch run,
+then the solvent values in the order of `RunConditions`. The concentration is
+therefore the last entry unless you add solvent values. Moment solvers hold a
+static vector, which `Base.setindex` copies as above. `FiniteVol` and `WENO`
+hold an ordinary array, so there you write `integrator.u[end] += 2.0`. A time that
+a callback changes the state at is saved twice, before and after the change.
+With `dense = true`, `sol(t)` at that time is the value before it. Keep the
+callback's default `save_positions` with dense output, because the interpolant
+needs both sides of the jump.
+
+All solves share one `callback`. When the callback has mutable state of its own,
+pass `callback_factory = odeproblem -> callback` instead: it builds a fresh one
+for each solve, which threaded ensembles and dual-number solves need. If you
+give both, both run, `callback` first. Either way they run after the package
+callbacks.
+
+## Ensembles
+
+SciML's `EnsembleProblem` solves many variations of one problem. `prob_func`
+returns the problem of each trajectory, usually with `remake`:
+
+```julia
+initial_concentrations = [16.0, 18.0, 20.0]
+vary_concentration(problem, ctx) = remake(problem;
+    conditions = remake(problem.conditions; concentration = initial_concentrations[ctx.sim_id]))
+
+ensemble = EnsembleProblem(problem; prob_func = vary_concentration)
+ensemble_solution = solve(ensemble, MoM(), EnsembleThreads(); trajectories = 3, saveat = 3600.0)
+ensemble_solution.u[2][:d43]      # an ordinary CrystallisationSolution
+```
+
+`EnsembleSerial()` gives identical trajectories on one thread; start Julia with
+`julia -t 4` for `EnsembleThreads()` to have threads to use. The other keywords go
+to each `solve`. `output_func` and `reduction` shrink the results as they arrive,
+as described in the SciML documentation. The two-argument `prob_func(problem, ctx)`
+is that of SciMLBase 3; SciMLBase 2 calls `prob_func(problem, i, repeat)`. For
+parameter uncertainty of a fitted model, use
+[`predict`](uq-ensembles.md) instead, which reuses prepared templates and
+summarises the draws.
+
+## Generated ODE problem and configured values
+
+`crystallisation_odeproblem(problem, solver)` and
 `crystallisation_solution(problem, solver, ode_solution)` expose the generated
 SciML problem and physical reconstruction. Internal DQMOM coordinates differ
 from public weights and nodes; preserve that contract when solving directly.

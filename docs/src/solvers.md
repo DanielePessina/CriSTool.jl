@@ -72,7 +72,7 @@ conservative.
 WENO limits each proposed time step to `0.9 * cell_dL / maximum(abs, G)`
 using the net growth or dissolution rate at the current accepted state. It
 applies the limit at initialization and after accepted steps, and preserves
-any smaller `solve_options.dtmax` supplied by the caller. For scalar rates,
+any smaller `dtmax` passed to `solve`. For scalar rates,
 the maximum is simply `abs(G)`. This local estimate does not guarantee a CFL
 bound at every intermediate stage when rates vary with state or time.
 The timestep controller uses ordinary numeric rate values; ForwardDiff

@@ -69,9 +69,8 @@ simulate_solve(model, conditions, solver; saveat, problem_settings...) =
     # saves, including after an early MaxIters stop.
     for (parity_saveat, parity_options) in (([0.0, 50.0], (;)), ([25.0, 100.0], (;)), (30.0, (;)),
             ([0.0, 50.0], (; maxiters = 3)), (30.0, (; maxiters = 3)))
-        saved_only = solve(translation_problem_dense, MoM(); saveat = parity_saveat, solve_options = parity_options)
-        saved_dense = solve(translation_problem_dense, MoM(); saveat = parity_saveat, solve_options = parity_options,
-            dense = true)
+        saved_only = solve(translation_problem_dense, MoM(); saveat = parity_saveat, parity_options...)
+        saved_dense = solve(translation_problem_dense, MoM(); saveat = parity_saveat, parity_options..., dense = true)
         @test saved_dense.t == saved_only.t
         @test saved_dense.retcode === saved_only.retcode
     end
@@ -80,21 +79,20 @@ simulate_solve(model, conditions, solver; saveat, problem_settings...) =
             ((0.3, 10.200000000000001), 0.3, (;)), ((0.0, 7.7700000000000005), 0.01, (;)))
         rounding_problem = remake(translation_problem_dense; tspan = rounding_span)
         rounding_times = map((false, true)) do keep_dense
-            solve(rounding_problem, MoM(); saveat = rounding_step, solve_options = rounding_options,
-                dense = keep_dense).t
+            solve(rounding_problem, MoM(); saveat = rounding_step, rounding_options..., dense = keep_dense).t
         end
         @test rounding_times[1] == rounding_times[2]
     end
     # A step saveat keeps the last state an interrupted solve reached; a list of times does not add one.
     # The reached state is on the closed form: µ1 = µ0 (15 µm + G t) for the uniform [10, 20] µm seed.
     for keep_dense in (false, true)
-        interrupted_step = solve(translation_problem_dense, MoM(); saveat = 30.0, solve_options = (; maxiters = 3),
+        interrupted_step = solve(translation_problem_dense, MoM(); saveat = 30.0, maxiters = 3,
             dense = keep_dense)
         reached_time = interrupted_step.t[end]
         @test interrupted_step.t[1] == 0.0 && 0.0 < reached_time < 30.0
         reached_moments = interrupted_step[:moments][:, end]
         @test reached_moments[2] / reached_moments[1] ≈ 15e-6 + 1e-8 * reached_time rtol = 1e-9
-        @test solve(translation_problem_dense, MoM(); saveat = [0.0, 50.0], solve_options = (; maxiters = 3),
+        @test solve(translation_problem_dense, MoM(); saveat = [0.0, 50.0], maxiters = 3,
             dense = keep_dense).t == [0.0]
     end
     dense_moments = solve(translation_problem_dense, MoM(); dense = true)
@@ -105,7 +103,6 @@ simulate_solve(model, conditions, solver; saveat, problem_settings...) =
     @test_throws ArgumentError dense_moments(150.0)
     # Without dense = true only the saved times exist.
     @test_throws ArgumentError solve(translation_problem_dense, MoM(); saveat = [0.0, 100.0])(37.5)
-    @test_throws ArgumentError solve(translation_problem_dense, MoM(); solve_options = (; dense = true))
 
     # Replacing the kinetic values with remake takes effect: doubling the speed
     # doubles the shift (closed form at 2 µm), and the problem's own values are kept.
@@ -235,7 +232,7 @@ end
     @test_throws ArgumentError invert_moments(half_euler_moments, QMOM())
 
     stage_trajectory = solve(stage_problem, QMOM(); saveat = [0.0, stage_horizon], alg = SSPRK43(),
-        solve_options = (; dt = stage_horizon))
+        dt = stage_horizon)
     @test successful_retcode(stage_trajectory)
     # ODE tolerance only (reltol 1e-7): measured 6e-8.
     @test stage_trajectory.population.moments[1, :] ≈ [2.0e11 / 3, 1.0e11 / 3] rtol = 1e-6
@@ -448,17 +445,19 @@ CriSTool.growthrate(::SimulateLinearGrowth, kinetic_parameters, configured_run, 
         solvent_dynamics = (configured_run, ode_state, elapsed_time, growth_rate) -> (; concentration = -1.0))
     euler_options(iteration_budget) = (; dt = 0.25, adaptive = false, maxiters = iteration_budget)
     drained_trajectory = solve(draining_problem, MoM(); saveat = [0.0, 2.0], alg = Tsit5(),
-        solve_options = euler_options(8))
+        euler_options(8)...)
     @test drained_trajectory.retcode == ReturnCode.Success
     @test drained_trajectory.concentration ≈ [20.0, 18.0] atol = 1e-12
     # Eight steps are needed; a budget of four fails and is reported, not thrown.
     starved_trajectory = solve(draining_problem, MoM(); saveat = [0.0, 2.0], alg = Tsit5(),
-        solve_options = euler_options(4))
+        euler_options(4)...)
     @test starved_trajectory.retcode == ReturnCode.MaxIters
     @test !successful_retcode(starved_trajectory)
     # Options owned by the package are refused instead of silently overridden.
-    @test_throws ArgumentError solve(draining_problem, MoM(); saveat = [0.0, 2.0], solve_options = (; callback = nothing))
-    @test_throws ArgumentError solve(draining_problem, MoM(); saveat = [0.0, 2.0], solve_options = (; save_idxs = [1]))
+    @test_throws ArgumentError solve(draining_problem, MoM(); saveat = [0.0, 2.0], save_idxs = [1])
+    # The removed solve_options names its replacement, and a misspelt keyword is not ignored.
+    @test_throws "plain keywords" solve(draining_problem, MoM(); solve_options = (; dtmax = 0.1))
+    @test_throws "reltoll" solve(draining_problem, MoM(); reltoll = 1e-3)
 end
 
 @testset "WENO applies a solve-local physical timestep cap" begin
@@ -468,13 +467,13 @@ end
     cfl_system = CrystallisationSystem(saturation_model = ConstantSolubility(1.0), crystal_density = 1000.0, volume_shape_factor = 1.0)
     cfl_conditions = RunConditions(temperature = 293.15, concentration = 2.0)
     accepted_times = Float64[]
-    step_observer = odeproblem -> CriSTool.DiscreteCallback((ode_state, elapsed_time, integrator) -> true,
+    step_observer = CriSTool.DiscreteCallback((ode_state, elapsed_time, integrator) -> true,
         integrator -> push!(accepted_times, integrator.t); save_positions = (false, false))
-    function largest_accepted_step(cfl_problem, cfl_solver; saveat = [0.0, 100.0], solve_options = (;))
+    function largest_accepted_step(cfl_problem, cfl_solver; saveat = [0.0, 100.0], step_options...)
         empty!(accepted_times)
         push!(accepted_times, 0.0)
         cfl_trajectory = solve(remake(cfl_problem; tspan = simulate_saved_span(saveat)), cfl_solver;
-            saveat, callback_factory = step_observer, solve_options)
+            saveat, callback = step_observer, step_options...)
         @test cfl_trajectory.concentration == fill(2.0, length(saveat))
         return maximum(diff(accepted_times))
     end
@@ -485,10 +484,10 @@ end
         cfl_solver = WENO(meshsize = 10, lmax = 100e-6, timestepping_algorithm = transport_speed < 0 ? SSPRK43() : nothing)
         @test largest_accepted_step(cfl_problem, cfl_solver) <= 9.0 + 1e-12
         # A tighter user dtmax wins; it must not leak into the next solve.
-        @test largest_accepted_step(cfl_problem, cfl_solver; solve_options = (; dtmax = 2.0)) <= 2.0 + 1e-12
+        @test largest_accepted_step(cfl_problem, cfl_solver; dtmax = 2.0) <= 2.0 + 1e-12
         @test 2.0 < largest_accepted_step(cfl_problem, cfl_solver) <= 9.0 + 1e-12
         # A fixed user dt larger than the cap is still capped.
-        @test largest_accepted_step(cfl_problem, cfl_solver; solve_options = (; adaptive = false, dt = 50.0)) <= 9.0 + 1e-12
+        @test largest_accepted_step(cfl_problem, cfl_solver; adaptive = false, dt = 50.0) <= 9.0 + 1e-12
     end
     # Length-dependent G = 2 µm/s · L/10 µm peaks at the last centre (95 µm):
     # Gmax = 19 µm/s, cap 9/19 s.
@@ -497,6 +496,80 @@ end
                 rate_values.speed * 1e-6 * 2 * crystal_length / 10e-6; parameters = (; speed = 1.0))),
         cfl_conditions, (0.0, 10.0))
     @test largest_accepted_step(length_cfl_problem, WENO(meshsize = 10, lmax = 100e-6); saveat = [0.0, 10.0]) <= 9 / 19 + 1e-12
+end
+
+@testset "Integrator keywords and callbacks act as in OrdinaryDiffEq" begin
+    # Constant growth ignores the solute, so a dose of 2 kg/m³ at 50 s adds exactly 2 afterwards.
+    keyword_problem = CrystallisationProblem(fixture_translation_model(), fixture_seeded_conditions(), (0.0, 100.0))
+    solute_dose(dose_time, dosed_mass) = CriSTool.DiscreteCallback(
+        (ode_state, elapsed_time, integrator) -> elapsed_time == dose_time,
+        integrator -> (integrator.u = _with_last_added(integrator.u, dosed_mass)))
+    _with_last_added(ode_state, added) = ode_state .+ added .* (eachindex(ode_state) .== lastindex(ode_state))
+    for (dosed_solver, drop_rtol) in ((MoM(), 1e-9), (QMOM(), 1e-7), (DQMOM(), 1e-7), (simulate_mesh_solvers[1], 1e-3),
+            (simulate_mesh_solvers[2], 1e-3))
+        dosed_trajectory = solve(keyword_problem, dosed_solver; callback = solute_dose(50.0, 2.0), tstops = [50.0],
+            saveat = [0.0, 100.0])
+        jump_index = findlast(==(50.0), dosed_trajectory.t)
+        @test dosed_trajectory[:concentration][jump_index] - dosed_trajectory[:concentration][jump_index - 1] ≈ 2.0 rtol = 1e-12
+        @test dosed_trajectory[:concentration][end] ≈ fixture_translation_concentration(100.0) + 2.0 rtol = drop_rtol
+    end
+    # Dense output keeps both sides of the jump and the dose afterwards.
+    dense_dosed = solve(keyword_problem, MoM(); callback = solute_dose(50.0, 2.0), tstops = [50.0], dense = true)
+    @test diff(dense_dosed[:concentration][dense_dosed.t .== 50.0]) ≈ [2.0] rtol = 1e-12
+    @test dense_dosed(75.0, :concentration) ≈ fixture_translation_concentration(75.0) + 2.0 rtol = 1e-9
+    # A CallbackSet and a factory both run: 1 + 2 + 4 kg/m³ in total.
+    combined_doses = solve(keyword_problem, MoM(); saveat = [0.0, 100.0], tstops = [20.0, 40.0, 60.0],
+        callback = CriSTool.CallbackSet(solute_dose(20.0, 1.0), solute_dose(40.0, 2.0)),
+        callback_factory = odeproblem -> solute_dose(60.0, 4.0))
+    @test combined_doses[:concentration][end] ≈ fixture_translation_concentration(100.0) + 7.0 rtol = 1e-9
+
+    # Growth is on only from 500 s to 501 s. Without tstops the integrator steps over the
+    # pulse; with them the crystals grow by speed * 1 s = 1 µm.
+    pulse_growth = CallableGrowth((rate_values, rate_context) ->
+        500.0 <= rate_context.time < 501.0 ? rate_values.speed * 1e-6 : zero(rate_values.speed); parameters = (; speed = 1.0))
+    pulse_problem = CrystallisationProblem(CrystallisationModel(fixture_system; growth = pulse_growth),
+        fixture_seeded_conditions(), (0.0, 1000.0))
+    @test solve(pulse_problem, MoM(); saveat = [0.0, 1000.0])[:concentration][end] == 20.0
+    @test solve(pulse_problem, MoM(); saveat = [0.0, 1000.0], tstops = [500.0, 501.0])[:concentration][end] ≈
+          fixture_translation_concentration(1.0; speed = 1.0) rtol = 1e-6
+
+    # Growth 1e-8 (1 + sin(t / 5)) m/s shifts the seed by 1e-8 (t + 5 (1 - cos(t / 5))) m.
+    oscillating_problem = CrystallisationProblem(CrystallisationModel(fixture_system;
+        growth = CallableGrowth((rate_values, rate_context) -> rate_values.speed * 1e-6 * (1 + sin(rate_context.time / 5));
+            parameters = (; speed = 0.01))), fixture_seeded_conditions(), (0.0, 100.0))
+    oscillating_exact = fixture_translation_concentration(100.0 + 5 * (1 - cos(20.0)))
+    oscillating_error(; tolerances...) = abs(solve(oscillating_problem, MoM(); saveat = [0.0, 100.0],
+        tolerances...)[:concentration][end] - oscillating_exact)
+    @test oscillating_error(reltol = 1e-11, abstol = 1e-20) < 1e-9
+    @test oscillating_error(reltol = 1e-2, abstol = 1e-2) > 1e-6
+end
+
+@testset "EnsembleProblem trajectories equal individual solves" begin
+    ensemble_problem = CrystallisationProblem(fixture_translation_model(), fixture_seeded_conditions(), (0.0, 100.0))
+    ensemble_speeds = [0.005, 0.01, 0.02, 0.03]
+    # SciMLBase 3 passes prob_func a context, SciMLBase 2 the trajectory index and the repeat count.
+    trajectory_index(ensemble_context) = ensemble_context.sim_id
+    trajectory_index(trajectory_number::Integer) = trajectory_number
+    speed_ensemble = (template, ensemble_context, repeat_count...) ->
+        remake(template; p = [ensemble_speeds[trajectory_index(ensemble_context)]])
+    for ensemble_solver in (MoM(), simulate_mesh_solvers...), ensemble_algorithm in (EnsembleSerial(), EnsembleThreads())
+        ensemble_solution = solve(EnsembleProblem(ensemble_problem; prob_func = speed_ensemble), ensemble_solver,
+            ensemble_algorithm; trajectories = 4, saveat = 50.0)
+        for (speed, ensemble_trajectory) in zip(ensemble_speeds, ensemble_solution.u)
+            single_trajectory = solve(remake(ensemble_problem; p = [speed]), ensemble_solver; saveat = 50.0)
+            @test ensemble_trajectory.t == [0.0, 50.0, 100.0]
+            @test ensemble_trajectory[:concentration] == single_trajectory[:concentration]
+            @test ensemble_trajectory[:d43] == single_trajectory[:d43]
+            ensemble_solver isa MoM && @test ensemble_trajectory[:d43] ≈
+                  fixture_translation_d43.([0.0, 50.0, 100.0]; speed) rtol = 1e-8
+        end
+    end
+    # output_func keeps the final concentration, reduction sums the batches; threads are the default.
+    summed_ensemble = solve(EnsembleProblem(ensemble_problem; prob_func = speed_ensemble,
+        output_func = (trajectory, ensemble_context) -> (trajectory[:concentration][end], false),
+        reduction = (running_sum, batch_outputs, batch_indices) -> (running_sum + sum(batch_outputs), false),
+        u_init = 0.0), MoM(); trajectories = 4, batch_size = 2, saveat = [0.0, 100.0])
+    @test summed_ensemble.u ≈ sum(fixture_translation_concentration(100.0; speed) for speed in ensemble_speeds) rtol = 1e-9
 end
 
 @testset "Input contracts that guard user mistakes" begin

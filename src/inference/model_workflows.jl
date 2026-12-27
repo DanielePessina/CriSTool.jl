@@ -174,7 +174,7 @@ end
     EstimationProblem(model, experiments; bounds=nothing, priors=nothing, loss=GaussianNLL(),
                       solver=MoM(), mode=TransientMode(), problem_options=(;),
                       observable_order=nothing, observable_projections=(;), alg=nothing,
-                      solve_options=(;), callback_factory=nothing)
+                      callback=nothing, callback_factory=nothing, ode_options...)
 
 Estimate the kinetic parameters of `model` named by `bounds` or `priors` from the
 measured `experiments`, scored by `loss`, with every run simulated by `solver`.
@@ -197,8 +197,12 @@ Construction resolves each experiment's conditions, validates bounds, priors and
 noise, and builds the reusable solve templates once. Time-zero observations
 consumed by `FromObservation` conditions are not scored. `mode = SteadyMode(...)`
 relaxes each run to its MSMPR steady state and needs numeric conditions to relax
-from. `alg`, `solve_options` and `callback_factory` configure the ODE solves as in
-`solve(problem, solver)`. A likelihood loss (`GaussianNLL`) needs supplied
+from. `alg`, `callback`, `callback_factory` and the other integrator keywords
+(`reltol`, `abstol`, `maxiters`, ...) configure the ODE solves as in
+`solve(problem, solver)`; the residual tolerances of a steady run belong to
+`SteadyMode`. Threaded evaluation works on deep copies of the problem, or shares
+one `callback` between runs, so give a callback with mutable state as a
+`callback_factory`. A likelihood loss (`GaussianNLL`) needs supplied
 measurement variances; noise is never fitted. `remake(problem; kwargs...)`
 rebuilds the problem with the given keywords replaced.
 """
@@ -223,7 +227,7 @@ function EstimationProblem(crystal_model::CrystallisationModel,
         loss::AbstractPELossFunction = GaussianNLL(), solver::AbstractSolver = MoM(),
         mode::AbstractSimulationMode = TransientMode(), problem_options::NamedTuple = (;),
         observable_order = nothing, observable_projections::NamedTuple = (;), alg = nothing,
-        solve_options::NamedTuple = (;), callback_factory = nothing)
+        ode_options...)
     isempty(measured_runs) && throw(ArgumentError("Supply at least one experiment."))
     kinetic_selection = _kinetic_selection(crystal_model, _selected_tree(bounds, priors))
     _validate_bounds(bounds)
@@ -231,7 +235,7 @@ function EstimationProblem(crystal_model::CrystallisationModel,
     physical_runs = [_model_experiment_problem(crystal_model, experiment_run, mode; problem_options...)
         for experiment_run in measured_runs]
     prepared_setup = prepare_loss(physical_runs, measured_runs; solver, mode, loss_function = loss,
-        observable_order, observable_projections, alg, solve_options, callback_factory)
+        observable_order, observable_projections, alg, ode_options...)
     _validate_likelihood_noise(loss, prepared_setup)
     return EstimationProblem(crystal_model, bounds, priors, loss, solver, problem_options, observable_order,
         kinetic_selection, prepared_setup)
@@ -239,16 +243,16 @@ end
 
 """
     remake(problem::EstimationProblem; model, experiments, bounds, priors, loss, solver, mode,
-           problem_options, observable_order, observable_projections, alg, solve_options,
-           callback_factory)
+           problem_options, observable_order, observable_projections, alg, ode_options...)
 
-Build the estimation problem again with the given keywords replaced; the others
-keep their values. `bounds = nothing` or `priors = nothing` drops that selection.
+Build the estimation problem again with the given keywords replaced; the others,
+including each integrator keyword, keep their values. `bounds = nothing` or
+`priors = nothing` drops that selection.
 """
 function SciMLBase.remake(estimation_problem::EstimationProblem; model = missing, experiments = missing,
         bounds = missing, priors = missing, loss = missing, solver = missing, mode = missing,
         problem_options = missing, observable_order = missing, observable_projections = missing,
-        alg = missing, solve_options = missing, callback_factory = missing)
+        alg = missing, ode_options...)
     prepared_setup = estimation_problem.setup
     prepared_solves = prepared_setup.solves
     return EstimationProblem(coalesce(model, estimation_problem.model),
@@ -262,8 +266,7 @@ function SciMLBase.remake(estimation_problem::EstimationProblem; model = missing
         observable_order = coalesce(observable_order, estimation_problem.observable_order),
         observable_projections = coalesce(observable_projections, prepared_setup.observable_projections),
         alg = coalesce(alg, prepared_solves.requested_algorithm),
-        solve_options = coalesce(solve_options, prepared_solves.solve_options),
-        callback_factory = coalesce(callback_factory, prepared_solves.callback_factory))
+        prepared_solves.ode_options..., ode_options...)
 end
 
 """Same problem with the experiments of each loss evaluation solved under `parallel`."""
@@ -693,8 +696,7 @@ function predict(fit_outcome::Union{FitResult, InferenceResult},
     return predict(estimation_problem.model, prediction_runs, _result_samples(fit_outcome);
         solver = estimation_problem.solver, mode = fitted_solves.mode,
         problem_options = estimation_problem.problem_options, alg = fitted_solves.requested_algorithm,
-        solve_options = fitted_solves.solve_options, callback_factory = fitted_solves.callback_factory,
-        kwargs...)
+        fitted_solves.ode_options..., kwargs...)
 end
 
 _result_samples(inference_result::InferenceResult) = inference_result.samples
@@ -703,20 +705,19 @@ _result_samples(fit_result::FitResult) = ParameterSamples(fit_result.estimation_
 
 """
     predict(model, runs, samples; solver, mode=TransientMode(), problem_options=(;),
-            saveat=nothing, observables=nothing, alg=nothing, solve_options=(;),
-            callback_factory=nothing, parallel=EnsembleThreads())
+            saveat=nothing, observables=nothing, alg=nothing, parallel=EnsembleThreads(),
+            callback=nothing, callback_factory=nothing, ode_options...)
 
 Propagate user-supplied joint kinetic draws. The solver is required so that a
-prediction never silently changes numerical method. `alg`, `solve_options` and
-`callback_factory` are the ODE solve settings accepted by `EstimationProblem`.
+prediction never silently changes numerical method. `alg`, `callback`,
+`callback_factory` and the other integrator keywords are those of `EstimationProblem`.
 Each draw is reused across all runs; noise is added only through
 `measurement_samples`.
 """
 function predict(crystal_model::CrystallisationModel, prediction_runs::AbstractVector,
         joint_samples::ParameterSamples; solver::AbstractSolver, mode::AbstractSimulationMode = TransientMode(),
         problem_options::NamedTuple = (;), saveat = nothing, observables = nothing,
-        alg = nothing, solve_options::NamedTuple = (;), callback_factory = nothing,
-        parallel::SciMLBase.BasicEnsembleAlgorithm = EnsembleThreads())
+        alg = nothing, parallel::SciMLBase.BasicEnsembleAlgorithm = EnsembleThreads(), ode_options...)
     isempty(prediction_runs) && throw(ArgumentError("Supply prediction experiments or run conditions."))
     sample_selection = _kinetic_selection(crystal_model, joint_samples.names)
     expanded_draws = reduce(hcat, [_expanded_parameters(sample_selection, view(joint_samples.values, :, draw_index))
@@ -724,7 +725,7 @@ function predict(crystal_model::CrystallisationModel, prediction_runs::AbstractV
     prediction_specs = [_prediction_run(prediction_run, run_index, crystal_model, mode, saveat, problem_options)
         for (run_index, prediction_run) in enumerate(prediction_runs)]
     prepared_solves = _prepare_solves(first.(prediction_specs), getindex.(prediction_specs, 2), mode;
-        solver, alg, solve_options, callback_factory)
+        solver, alg, ode_options...)
     ensemble_predictions = run_ensemble(expanded_draws, prepared_solves; observables, parallel)
     return PredictionResult(joint_samples, last.(prediction_specs), ensemble_predictions)
 end
