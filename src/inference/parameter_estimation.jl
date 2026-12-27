@@ -62,15 +62,15 @@ end
 
 Prepared runs that share one simulation mode and one set of numerical solve
 settings. `requested_algorithm` is the caller's ODE algorithm `alg` (or `nothing`),
-kept so predictions reuse the same request.
+kept so predictions reuse the same request. `ode_options` are the integrator
+keywords of every solve, including `callback` and `callback_factory`.
 """
 struct PreparedSolves{Runs <: AbstractVector{<:PreparedRun}, Mode <: AbstractSimulationMode,
-                      Algorithm, SolveOptions <: NamedTuple, CallbackFactory}
+                      Algorithm, ODEOptions <: NamedTuple}
     runs::Runs
     mode::Mode
     requested_algorithm::Algorithm
-    solve_options::SolveOptions
-    callback_factory::CallbackFactory
+    ode_options::ODEOptions
 end
 
 # A numerical return-code failure must remain a failed candidate even if its
@@ -138,19 +138,18 @@ end
 
 """
     _prepare_solves(configured_problems, observation_times, mode; solver,
-                    alg=nothing, solve_options=(;), callback_factory=nothing) -> PreparedSolves
+                    alg=nothing, ode_options...) -> PreparedSolves
 
 Build one `ODEProblem` template per configured problem under `solver`.
 `observation_times[i]` are the times at which run `i` is compared or reported;
 they, not the problem's `tspan`, set the integration span. The problems must
-share the kinetic parameter axis. `callback_factory(odeproblem)` builds a fresh
-callback for each evaluation and composes with package callbacks.
+share the kinetic parameter axis. `ode_options` are the integrator keywords of
+`solve(problem, solver)`.
 """
 function _prepare_solves(configured_problems::AbstractVector{<:CrystallisationProblem},
                          observation_times::AbstractVector, simulation_mode::AbstractSimulationMode;
-                         solver::AbstractSolver, alg = nothing, solve_options::NamedTuple = (;),
-                         callback_factory = nothing)
-    _validate_crystallisation_solve_options(solve_options)
+                         solver::AbstractSolver, alg = nothing, ode_options...)
+    checked_options = _checked_ode_options(ode_options)
     isempty(configured_problems) && throw(ArgumentError("At least one run is required."))
     length(configured_problems) == length(observation_times) ||
         throw(ArgumentError("Supply one set of observation times per run."))
@@ -169,7 +168,18 @@ function _prepare_solves(configured_problems::AbstractVector{<:CrystallisationPr
         PreparedRun(discretised_run, odeproblem, something(alg, default_algorithm), save_times,
                     parameter_axis)
     end
-    return PreparedSolves(prepared_runs, simulation_mode, alg, solve_options, callback_factory)
+    _check_ode_option_names(first(prepared_runs); checked_options...)
+    return PreparedSolves(prepared_runs, simulation_mode, alg, checked_options)
+end
+
+# The ODE solver alone knows its keywords, so one `init` reports a misspelt one when the
+# problem is built and not at the first loss evaluation.
+function _check_ode_option_names(prepared_run::PreparedRun; callback = nothing, callback_factory = nothing,
+                                 ode_options...)
+    isempty(ode_options) && return nothing
+    SciMLBase.init(prepared_run.odeproblem, prepared_run.algorithm;
+        _solver_initial_step(prepared_run.problem.solver)..., ode_options...)
+    return nothing
 end
 
 """
@@ -187,12 +197,12 @@ function prepare_loss(configured_problems::AbstractVector{<:CrystallisationProbl
                       solver::AbstractSolver, mode::AbstractSimulationMode = TransientMode(),
                       loss_function = nothing,
                       observable_order = nothing, observable_projections::NamedTuple = (;),
-                      alg = nothing, solve_options::NamedTuple = (;), callback_factory = nothing,
-                      parallel::SciMLBase.BasicEnsembleAlgorithm = EnsembleSerial())
+                      alg = nothing, parallel::SciMLBase.BasicEnsembleAlgorithm = EnsembleSerial(),
+                      ode_options...)
     length(configured_problems) == length(experiments) && !isempty(experiments) ||
         throw(ArgumentError("Supply one configured problem per experiment."))
     prepared_solves = _prepare_solves(configured_problems, map(_observation_times, experiments), mode;
-        solver, alg, solve_options, callback_factory)
+        solver, alg, ode_options...)
     _validate_loss_projection_names(prepared_solves, observable_projections)
     schemas = [collect(propertynames(expt.observables)) for expt in experiments]
     heterogeneous_schema = any(Set(schema) != Set(first(schemas)) for schema in schemas)
@@ -295,20 +305,20 @@ named parameter container and solve it in the prepared simulation mode.
 _solve_prepared(prepared_solves::PreparedSolves, prepared_run::PreparedRun, params) =
     _solve_prepared(prepared_solves.mode, prepared_run,
         remake(prepared_run.odeproblem; p = _params_to_p(prepared_run, params)),
-        prepared_solves.solve_options, prepared_solves.callback_factory)
+        prepared_solves.ode_options)
 
 function _solve_prepared(steady_mode::SteadyMode, prepared_run::PreparedRun, remade_problem,
-                         solve_options, callback_factory)
+                         ode_options::NamedTuple)
     return _steady_relaxation_solve(prepared_run.problem, remade_problem, prepared_run.algorithm;
-        steady_settings = steady_mode.settings, solve_options, callback_factory,
+        steady_settings = steady_mode.settings, ode_options,
         reconstruction_failure_handler = (raw_solution, reconstruction_error) ->
             _failed_prepared_simulation(prepared_run, raw_solution, reconstruction_error))
 end
 
 function _solve_prepared(::TransientMode, prepared_run::PreparedRun, remade_problem,
-                         solve_options, callback_factory)
+                         ode_options::NamedTuple)
     raw_solution = _solve_crystallisation_ode(prepared_run.problem, remade_problem,
-        prepared_run.algorithm, prepared_run.saveat; solve_options, callback_factory)
+        prepared_run.algorithm, prepared_run.saveat; ode_options...)
     SciMLBase.successful_retcode(raw_solution.retcode) ||
         return _failed_prepared_simulation(prepared_run, raw_solution, raw_solution.retcode)
     return _on_reconstructed(identity, _reconstruct_solution(prepared_run.problem, raw_solution),

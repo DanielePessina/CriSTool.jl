@@ -61,7 +61,15 @@ steady_transient_problem(model, conditions) = CrystallisationProblem(model, cond
     @test_throws ArgumentError solve(autonomous_washout, MoM(); balance_reltol = -1.0)
     @test_throws ArgumentError solve(autonomous_washout, MoM(); residual_scales = [1.0, 0.0])
     @test_throws ArgumentError SteadyMode(reltol = -1.0)
-    @test_throws MethodError solve(autonomous_washout, MoM(); residual_reltol = 1e-8)
+    @test_throws "residual_reltol" solve(autonomous_washout, MoM(); residual_reltol = 1e-8)
+    # The relaxation owns the save times; other integrator keywords reach the ODE solve.
+    @test_throws ArgumentError solve(autonomous_washout, MoM(); saveat = 1.0)
+    starved_error = try
+        solve(autonomous_washout, MoM(); maxiters = 3)
+    catch caught_error
+        caught_error
+    end
+    @test starved_error.solution.diagnostics.ode_retcode == ReturnCode.MaxIters
     # The default horizon is 250 residence times (2500 s here).
     @test_throws ArgumentError solve(autonomous_washout, MoM(); minimum_relaxation = 2_500.1)
     # An initial guess is a complete state in the solver's layout.
@@ -92,13 +100,13 @@ steady_transient_problem(model, conditions) = CrystallisationProblem(model, cond
     @test !exhausted_error.solution.diagnostics.converged
 
     # Saved user-callback events must not leak extra samples into the equilibrium.
-    saving_callback_factory = ode_problem -> CriSTool.DiscreteCallback(
+    saving_callback = CriSTool.DiscreteCallback(
         (numerical_state, simulation_time, integrator) -> 0.5 <= simulation_time < 0.7,
         integrator -> nothing; save_positions = (true, true))
     equilibrium_start = steady_transient_problem(washout_model,
         RunConditions(temperature = 298.15, concentration = 2.0, operation = fixture_msmpr()))
     event_equilibrium = solve(CrystallisationSteadyStateProblem(equilibrium_start; autonomous = true), MoM();
-        minimum_relaxation = 2.0, relaxation_horizon = 5.0, callback_factory = saving_callback_factory, solve_options = (; dt = 0.1, adaptive = false))
+        minimum_relaxation = 2.0, relaxation_horizon = 5.0, callback = saving_callback, dt = 0.1, adaptive = false)
     @test length(event_equilibrium.solution.t) == 1
     @test event_equilibrium.equilibrium.t >= 2.0
     @test event_equilibrium.equilibrium.concentration == 2.0
@@ -139,6 +147,21 @@ end
             end
         end
     end
+end
+
+@testset "Steady ensemble reaches each closed-form equilibrium" begin
+    ensemble_growth_speeds = [0.1, 0.2]
+    # SciMLBase 3 passes prob_func a context, SciMLBase 2 the trajectory index and the repeat count.
+    steady_speed_variation = (template, ensemble_context, repeat_count...) -> CrystallisationSteadyStateProblem(
+        steady_transient_problem(steady_msmpr_model(speed = ensemble_growth_speeds[
+            ensemble_context isa Integer ? ensemble_context : ensemble_context.sim_id]), steady_msmpr_conditions());
+        autonomous = true)
+    steady_template = CrystallisationSteadyStateProblem(steady_transient_problem(steady_msmpr_model(),
+        steady_msmpr_conditions()); autonomous = true)
+    steady_ensemble = solve(EnsembleProblem(steady_template; prob_func = steady_speed_variation), MoM(),
+        EnsembleThreads(); trajectories = 2)
+    @test [steady_trajectory.equilibrium.d43 for steady_trajectory in steady_ensemble.u] ≈
+          [steady_ideal_d43(; speed) for speed in ensemble_growth_speeds] rtol = 2e-6
 end
 
 @testset "Slowly damped feedback converges within the default horizon" begin

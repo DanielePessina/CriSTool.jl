@@ -15,7 +15,8 @@ import Compat
 # The solver defaults (Tsit5, SSPRK43) come from the OrdinaryDiffEq subpackages;
 # users pass any other algorithm instance from the subpackage that defines it.
 using SciMLBase: SciMLBase, ODEProblem, remake, solve, CallbackSet, ContinuousCallback,
-                 DiscreteCallback, EnsembleSerial, EnsembleThreads, ReturnCode, successful_retcode
+                 DiscreteCallback, EnsembleProblem, EnsembleSerial, EnsembleThreads, ReturnCode,
+                 successful_retcode
 using OrdinaryDiffEqTsit5: Tsit5
 using OrdinaryDiffEqSSPRK: SSPRK43
 import DiffEqCallbacks: AutoAbstol, StepsizeLimiter
@@ -115,7 +116,7 @@ export AbstractSolver, AbstractMomentSolver, FiniteVol, MoM, QMOM, DQMOM, WENO,
        aggregation_moment_source, breakage_moment_source
 export AbstractABCSampler, ABCDE, ABCDETurner, AbstractABCStopping, AllGenerations, StopAtTarget
 export AbstractABCKernel, GaussianABCKernel, LaplaceABCKernel, FlatABCKernel
-export EnsembleSerial, EnsembleThreads
+export EnsembleProblem, EnsembleSerial, EnsembleThreads
 export PredictionEnsemble, prediction_summary
 export plot_predictions, plot_posterior_pairplot, plot_chain_diagnostics
 export rename_chain

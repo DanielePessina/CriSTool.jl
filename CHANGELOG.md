@@ -35,8 +35,20 @@
   - `FiniteVol` and `WENO` start every solve from `dt = 1e-6` s, the step that
     OrdinaryDiffEq's initial-step fallback took on sharp or empty meshes. This
     removes the `dt_epsilon` warnings. Results can differ within the solver
-    tolerances; `solve_options = (; dt = ...)` overrides the first step.
+    tolerances; the keyword `dt` overrides the first step.
   - Only forward-mode AD (`AutoForwardDiff`) is supported in v1.
+
+- The solve interface takes plain SciML keywords:
+  - `solve`, `EstimationProblem` and `predict` accept OrdinaryDiffEq keywords
+    directly (`reltol`, `abstol`, `tstops`, `maxiters`, `dtmax`, ...). `solve_options`
+    is removed; passing it is an `ArgumentError`. A misspelt keyword is an error.
+    In a steady `solve`, `reltol` and `abstol` remain the residual tolerances.
+  - `callback` takes any SciML callback or `CallbackSet` and runs after the
+    package callbacks. `callback_factory` still builds a fresh callback per
+    solve; when both are given, both run.
+  - `EnsembleProblem(problem; prob_func, output_func, reduction)` works with
+    `solve(ensemble, solver, EnsembleThreads(); trajectories, saveat, ...)`.
+  - `solve(...; dense = true)` without `saveat` keeps both sides of a callback's jump.
 
 - Steady MSMPR gradients use the implicit function theorem: the tank relaxes on
   primal values and one linear solve at the steady state gives the derivatives,

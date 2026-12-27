@@ -327,14 +327,22 @@ end
 _state_shaped_values(state::SVector{N}, component_values) where {N} = SVector{N}(component_values)
 _state_shaped_values(state, component_values) = component_values
 
-function _validate_crystallisation_solve_options(solve_options::NamedTuple)
-    for option_name in keys(solve_options)
-        option_name in (:u0, :p, :tspan, :saveat, :save_idxs, :callback,
-                        :merge_callbacks, :save_start, :save_end, :save_everystep,
-                        :initialize_save, :timeseries_steps, :dense) &&
-            throw(ArgumentError("solve_options cannot set $option_name; preserve the prepared state/time contract and use callback_factory for callbacks."))
+"""
+    _checked_ode_options(ode_options) -> NamedTuple
+
+Integrator keywords collected by a solve, an `EstimationProblem` or `predict`,
+including `callback` and `callback_factory`. Keywords that CriSTool sets itself
+are an `ArgumentError`; the ODE solver rejects names it does not know.
+"""
+function _checked_ode_options(ode_options)
+    :solve_options in keys(ode_options) && throw(ArgumentError(
+        "solve_options was removed; pass its entries as plain keywords, e.g. `dtmax = 10.0`."))
+    for option_name in keys(ode_options)
+        option_name in (:u0, :p, :tspan, :saveat, :save_idxs, :merge_callbacks, :save_start, :save_end,
+                        :save_everystep, :initialize_save, :timeseries_steps, :dense) &&
+            throw(ArgumentError("The keyword $option_name is set by CriSTool and cannot be passed here."))
     end
-    return solve_options
+    return NamedTuple(ode_options)
 end
 
 """
@@ -347,8 +355,7 @@ coefficient near 1e-11), which gives partials far larger than the state and
 can multiply the step count by up to 1e6. Here a dual solve takes the steps the
 primal solve takes, and its gradient is the exact derivative of that discrete
 solution, the gradient consistent with the loss it accompanies. Plain
-`Float64` solves are unchanged. Pass `solve_options = (internalnorm = ...,)`
-to restore derivative error control.
+`Float64` solves are unchanged. Pass `internalnorm = ...` to restore derivative error control.
 """
 _primal_error_norm(error_value::Number, time) = abs(SciMLBase.value(error_value))
 _primal_error_norm(error_values::AbstractArray, time) =
@@ -357,34 +364,36 @@ _primal_error_norm(error_values::AbstractArray, time) =
 
 """
     _solve_crystallisation_ode(problem, odeproblem, algorithm, saveat;
-                              solve_options=(;), callback_factory=nothing)
+                              dense=false, callback=nothing, callback_factory=nothing, ode_options...)
 
-Shared direct/prepared option policy. `callback_factory(odeproblem)` constructs
-one fresh user callback per evaluation, composed with package safety callbacks.
-Iteration and elapsed-time limits may be supplied explicitly in `solve_options`.
+Shared direct/prepared option policy. The user's `callback` and the fresh one
+that `callback_factory(odeproblem)` builds for this solve are composed with the
+package safety callbacks. `ode_options` override the package defaults.
 """
 function _solve_crystallisation_ode(problem::DiscretisedProblem, odeproblem,
                                     algorithm, saveat;
-                                    solve_options::NamedTuple = (;),
-                                    callback_factory = nothing, dense::Bool = false)
-    _validate_crystallisation_solve_options(solve_options)
+                                    dense::Bool = false, callback = nothing,
+                                    callback_factory = nothing, ode_options...)
     solver_defaults = (reltol = problem.solver.reltol,
                        abstol = _solver_absolute_floor(problem, odeproblem),
                        _solver_initial_step(problem.solver)...,
                        dense, maxiters = CRISTOOL_MAX_SOLVER_ITERS,
                        internalnorm = _primal_error_norm)
-    selected_options = merge(solver_defaults, solve_options)
+    selected_options = merge(solver_defaults, NamedTuple(ode_options))
     scalar_type = promote_type(eltype(odeproblem.u0), _parameter_eltype(odeproblem.p))
     abstol, auto_callback = _auto_abstol_opts(problem.solver, odeproblem.u0,
                                               selected_options.abstol, scalar_type;
                                               reltol = selected_options.reltol)
-    user_callback = callback_factory === nothing ? nothing : callback_factory(odeproblem)
     # Package events precede the tolerance and user callbacks.
     solve_callback = CallbackSet(_solver_callbacks(problem, odeproblem), auto_callback,
-                                 user_callback)
+                                 _user_callbacks(callback, callback_factory, odeproblem))
     return solve(odeproblem, algorithm; selected_options..., abstol = abstol,
                  saveat = saveat, _reached_end_option(saveat)..., callback = solve_callback)
 end
+
+"""The user's `callback`, followed by the fresh one `callback_factory(odeproblem)` builds for this solve."""
+_user_callbacks(callback, ::Nothing, odeproblem) = CallbackSet(callback)
+_user_callbacks(callback, callback_factory, odeproblem) = CallbackSet(callback, callback_factory(odeproblem))
 
 # A step `saveat` saves the time the solve reached even when it stops early. Older
 # OrdinaryDiffEqCore releases do so only with an explicit `save_end`.
@@ -398,8 +407,8 @@ First integrator step, as a `dt` integrator option. Mesh populations have
 sharp seed edges or empty cells that nucleation fills, so the Hairer-Wanner
 initial-step estimate falls below machine epsilon and OrdinaryDiffEq falls
 back to `dt = 1e-6` s with a warning. Mesh solvers start from that step
-directly; the adaptive controller grows it within a few steps. `solve_options =
-(; dt = ...)` overrides it. Moment solvers keep the estimate.
+directly; the adaptive controller grows it within a few steps. The keyword
+`dt` overrides it. Moment solvers keep the estimate.
 """
 _solver_initial_step(::AbstractSolver) = (;)
 _solver_initial_step(::AbstractDiscretisedSolver) = (; dt = CRISTOOL_MESH_INITIAL_STEP)
@@ -441,16 +450,28 @@ _checked_saveat(saveat, tspan) =
 
 """
     solve(problem::CrystallisationProblem, solver::AbstractSolver; saveat=Float64[],
-          dense=false, alg=nothing, solve_options=(;), callback_factory=nothing) -> CrystallisationSolution
+          dense=false, alg=nothing, callback=nothing, callback_factory=nothing,
+          ode_options...) -> CrystallisationSolution
 
 Integrate `problem` over `problem.tspan` with the population-balance `solver`
 (`MoM()`, `QMOM()`, `DQMOM()`, `FiniteVol()`, `WENO()`) and return its
 physical trajectory. `saveat` is a save step or a vector of save times inside
 `tspan`, as in OrdinaryDiffEq; by default every accepted step is saved. `alg`
-replaces the solver's default OrdinaryDiffEq algorithm (e.g. `alg = Rodas5P()`),
-`solve_options` passes further integrator options, and `callback_factory(odeproblem)`
-builds a user callback composed with the package callbacks. Inspect the result
-with `sol.t`, `sol.retcode`, `successful_retcode(sol)` and `sol[:concentration]`.
+replaces the solver's default OrdinaryDiffEq algorithm (e.g. `alg = Rodas5P()`).
+Inspect the result with `sol.t`, `sol.retcode`, `successful_retcode(sol)` and
+`sol[:concentration]`.
+
+The other keywords are those of OrdinaryDiffEq: `reltol` and `abstol` (by
+default the solver's own), `tstops`, `maxiters`, `dtmax`, ... Unknown keywords
+are an error, and so are the ones CriSTool sets itself, such as `save_idxs`.
+
+`callback` takes any SciML callback or `CallbackSet`; it runs after the package
+callbacks and sees the solver's numerical state, `integrator.u`. One that
+changes the state needs its default `save_positions` when `dense = true`,
+because the interpolant cannot otherwise represent the jump.
+`callback_factory(odeproblem)` instead builds a fresh callback for each solve,
+which a callback with its own mutable state needs when solves run on threads or
+with dual numbers. When both are given, both run, `callback` first.
 
 `dense = true` keeps the integrator's interpolant, so `sol(t)` returns the
 one-point solution at any `t` in the solved span and `sol(t, :d43)` one value.
@@ -464,7 +485,7 @@ SciMLBase.solve(problem::CrystallisationProblem, solver::AbstractSolver; solve_s
 
 """
     _solve_discretised(discretised_problem, tspan, kinetic_values; saveat=Float64[],
-                       alg=nothing, solve_options=(;), callback_factory=nothing)
+                       dense=false, alg=nothing, ode_options...)
 
 Transient solve of an already discretised problem, the body of the public
 `solve`. Each solver type provides the two methods
@@ -473,15 +494,16 @@ and `_wrap_solution(solver, problem, ode_solution, boundary_flow_state)`.
 """
 function _solve_discretised(discretised_problem::DiscretisedProblem, tspan::Tuple{Float64, Float64},
                             kinetic_values; saveat = Float64[], dense::Bool = false, alg = nothing,
-                            solve_options::NamedTuple = (;), callback_factory = nothing)
+                            ode_options...)
+    checked_options = _checked_ode_options(ode_options)
     checked_saveat = _checked_saveat(saveat, tspan)
     checked_values = _validate_kinetic_values(discretised_problem, kinetic_values)
     ode_problem, default_algorithm = crystallisation_odeproblem(discretised_problem.solver,
         discretised_problem, tspan, checked_values)
     dense || return _wrap_solution(discretised_problem, _solve_crystallisation_ode(discretised_problem,
-        ode_problem, something(alg, default_algorithm), checked_saveat; solve_options, callback_factory))
+        ode_problem, something(alg, default_algorithm), checked_saveat; checked_options...))
     dense_solution = _solve_crystallisation_ode(discretised_problem, ode_problem, something(alg, default_algorithm),
-        Float64[]; solve_options, callback_factory, dense = true)
+        Float64[]; checked_options..., dense = true)
     saved_solution = _wrap_solution(discretised_problem,
         _interpolated_ode_solution(dense_solution, _dense_save_times(checked_saveat, dense_solution)))
     return ConstructionBase.setproperties(saved_solution;
@@ -525,6 +547,11 @@ function _interpolated_ode_solution(dense_solution, save_times::Vector{Float64})
     saved_states = dense_solution(save_times).u
     isempty(save_times) || last(save_times) != last(dense_solution.t) ||
         (saved_states[end] = last(dense_solution.u))
+    # A callback's jump is saved as two equal times; interpolation reads the state before it for both.
+    for save_index in 2:length(save_times)
+        save_times[save_index] == save_times[save_index - 1] || continue
+        saved_states[save_index] = dense_solution.u[searchsortedlast(dense_solution.t, save_times[save_index])]
+    end
     return SciMLBase.build_solution(dense_solution.prob, dense_solution.alg, save_times, saved_states;
         retcode = dense_solution.retcode, stats = dense_solution.stats)
 end

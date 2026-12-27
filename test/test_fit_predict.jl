@@ -73,7 +73,7 @@ Random.rand(sequence_rng::FitPredictSequenceRNG) =
     @test EstimationProblem(fitpredict_model, [fitpredict_experiment]; bounds = fitpredict_bounds,
         priors = (growth = (speed = Uniform(0.001, 0.03),),)).selection.names == ["growth.speed"]
     # The time-zero start is not a problem option.
-    @test_throws MethodError EstimationProblem(fitpredict_model, [fitpredict_experiment];
+    @test_throws "initial_time" EstimationProblem(fitpredict_model, [fitpredict_experiment];
         bounds = fitpredict_bounds, initial_time = 10.0)
     @test_throws ArgumentError EstimationProblem(fitpredict_model, [fitpredict_experiment];
         bounds = fitpredict_bounds, problem_options = (initial_state = zeros(5),))
@@ -175,7 +175,7 @@ end
     @test successful_retcode(lbfgs_fit)
     # When every simulation fails, the penalty surface is flat and LBFGS reports
     # convergence; the fit still reports the failure.
-    stalled_fit = solve(remake(lbfgs_estimation; solve_options = (; maxiters = 1)), OptimizationOptimJL.LBFGS();
+    stalled_fit = solve(remake(lbfgs_estimation; maxiters = 1), OptimizationOptimJL.LBFGS();
         maxiters = 5)
     @test stalled_fit.original.retcode === ReturnCode.Success
     @test stalled_fit.retcode === ReturnCode.Failure
@@ -228,7 +228,7 @@ end
     # When every simulation stops at maxiters = 1, each candidate scores the failed-simulation
     # penalty (1e6 per unit observable weight), and the fit reports failure.
     failing_estimation = EstimationProblem(fitpredict_model, [fitpredict_experiment]; bounds = fitpredict_bounds,
-        loss = MeanAbsoluteError(), solve_options = (; maxiters = 1))
+        loss = MeanAbsoluteError(), maxiters = 1)
     failing_fit = solve(failing_estimation,
         Metaheuristics.DE(; N = 4, options = Metaheuristics.Options(; iterations = 1, seed = 7)))
     @test failing_fit.retcode === ReturnCode.Failure
@@ -414,7 +414,7 @@ end
     @test_throws UndefKeywordError predict(fitpredict_model, [fitpredict_experiment], user_draws)
     @test_throws ArgumentError predict(fitpredict_model, [fixture_seeded_conditions()], user_draws; solver = MoM())
     failed_predictions = predict(fitpredict_model, [fitpredict_experiment], user_draws; solver = MoM(),
-        solve_options = (maxiters = 1,), observables = (:concentration,))
+        maxiters = 1, observables = (:concentration,))
     @test failed_predictions.ensembles[1].success == [false, false, false]
     @test all(==(ReturnCode.MaxIters), getproperty.(failed_predictions.ensembles[1].diagnostics, :retcode))
     # Per-sample diagnostics are one concrete type, preallocated per run.
@@ -461,6 +461,31 @@ end
     @test names(renamed_chain, :parameters) == [:speed, :order]
     @test renamed_chain.value.data == reshape(collect(1.0:12.0), 3, 2, 2)
     @test_throws ArgumentError rename_chain(renamed_chain, [:speed])
+end
+
+@testset "Integrator keywords and callbacks reach every estimation solve" begin
+    # A dose of 2 kg/m³ at 450 s lifts the later concentrations by exactly 2.
+    fitpredict_dose = CriSTool.DiscreteCallback((ode_state, elapsed_time, integrator) -> elapsed_time == 450.0,
+        integrator -> (integrator.u = Base.setindex(integrator.u, last(integrator.u) + 2.0, lastindex(integrator.u))))
+    dosed_concentration(speed) = fixture_translation_concentration.(fitpredict_times; speed) .+ [0.0, 0.0, 2.0, 2.0]
+    dosed_estimation = EstimationProblem(fitpredict_model, [fitpredict_experiment]; bounds = fitpredict_bounds,
+        callback = fitpredict_dose, tstops = [450.0], reltol = 1e-9)
+    # Against the undosed data, the two dosed residuals of 2 cost 2^2 / (2 * 0.01) = 200 each.
+    @test loss(dosed_estimation, [0.01]) - loss(remake(dosed_estimation; callback = nothing), [0.01]) ≈ 400.0 rtol = 1e-7
+    # Without its tstop the dose is stepped over, so remake kept tstops above and replaces it here.
+    @test loss(remake(dosed_estimation; tstops = Float64[]), [0.01]) ≈
+          loss(remake(dosed_estimation; callback = nothing), [0.01]) rtol = 1e-7
+    dosed_draws = ParameterSamples(growth = (speed = [0.01, 0.02],))
+    for dosed_parallel in (EnsembleSerial(), EnsembleThreads())
+        dosed_predictions = predict(fitpredict_model, [fitpredict_experiment], dosed_draws; solver = MoM(),
+            parallel = dosed_parallel, callback = fitpredict_dose, tstops = [450.0])
+        @test observable_values(only(dosed_predictions.ensembles), :concentration) ≈
+              permutedims(hcat(dosed_concentration(0.01), dosed_concentration(0.02))) atol = 1e-8
+    end
+    # Bad keywords fail when the problem is built, before any loss evaluation.
+    @test_throws ArgumentError EstimationProblem(fitpredict_model, [fitpredict_experiment]; bounds = fitpredict_bounds, saveat = 1.0)
+    @test_throws "plain keywords" remake(dosed_estimation; solve_options = (; maxiters = 1))
+    @test_throws "reltoll" EstimationProblem(fitpredict_model, [fitpredict_experiment]; bounds = fitpredict_bounds, reltoll = 1e-3)
 end
 
 # Experiments solved on threads must reproduce the serial run exactly: scores are

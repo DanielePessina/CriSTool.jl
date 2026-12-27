@@ -9,7 +9,7 @@ using Metaheuristics: DE, Options   # Metaheuristics also exports an unrelated `
 experiments = load_measurements("measurements.csv")
 estimation_problem = EstimationProblem(crystal_model, experiments;
     bounds = (growth = (growth_coefficient = (1e-12, 1e-9), growth_order = (1.0, 4.0)),),
-    loss = GaussianNLL(), solver = MoM(), solve_options = (reltol = 1e-7,))
+    loss = GaussianNLL(), solver = MoM(), reltol = 1e-7)
 fitted_result = solve(estimation_problem, DE(N = 32, options = Options(iterations = 100, seed = 42));
     parallel = EnsembleThreads())
 successful_retcode(fitted_result)   # check the retcode before using the values
@@ -36,9 +36,13 @@ values. Optimisers need bounds and the current selected values must lie inside
 them; samplers need priors. A problem may hold both, naming the same parameters
 in the same order, so one problem can be optimised and then sampled. The input
 model is not mutated. Native backend diagnostics are retained. The ODE settings
-`alg`, `solve_options` and `callback_factory` belong to the problem, as they do
-for `solve(problem::CrystallisationProblem, solver)`. `problem_options` passes
+`alg`, `callback`, `callback_factory` and the other integrator keywords (`reltol`,
+`abstol`, `maxiters`, ...) belong to the problem, as they do for
+`solve(problem::CrystallisationProblem, solver)`. `problem_options` passes
 extra `CrystallisationProblem` settings to every run.
+
+If a callback changes the state exactly at a measurement time, such as a dose,
+that measurement is compared with the value just before the change.
 
 The algorithm decides the call, what it returns and which keywords it takes:
 

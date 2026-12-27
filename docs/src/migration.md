@@ -242,7 +242,7 @@ dispatches on the algorithm. There are no deprecation shims.
 | `ABCDETurner(kernel = :gaussian)`, `:laplace`, `:none` | `ABCDETurner(kernel = GaussianABCKernel())`, `LaplaceABCKernel()`, `FlatABCKernel()` |
 | `ABCSpec`'s default `loss = MeanAbsoluteError()` | every `EstimationProblem` defaults to `loss = GaussianNLL()`; pass `loss = MeanAbsoluteError()` for an error discrepancy |
 | `ABCDESampler(α)`, `ABCDETurnerSampler(...)` | `ABCDE(; α)`, `ABCDETurner(...)` |
-| `prepare_fit(...; solver, mode, problem_options, observable_order, observable_projections, algorithm, solve_options, callback_factory)` | the same `EstimationProblem` keywords; the ODE algorithm is `alg` |
+| `prepare_fit(...; solver, mode, problem_options, observable_order, observable_projections, algorithm, solve_options, callback_factory)` | the same `EstimationProblem` keywords, except that the ODE algorithm is `alg` and the entries of `solve_options` are plain keywords |
 | `prepare_fit(...; parallel = EnsembleThreads())`, `fit(prepared; parallel)` | `solve(problem, alg; parallel = EnsembleThreads())` |
 | `loss(prepared, values)`, `loss_terms(prepared, values)` | `loss(problem, values)`, `loss_terms(problem, values)` |
 | `nuts_model(prepared)` | `nuts_model(problem)` |
@@ -288,7 +288,22 @@ There are no deprecation shims.
 | `SteadyMode(SteadyStateOptions(...))` | `SteadyMode(; autonomous, relaxation_horizon, reltol, abstol, ...)` |
 | `merge(conditions; concentration = 20.0)` | `remake(conditions; concentration = 20.0)` |
 | no dense output; `sol(t)` undefined | `solve(problem, solver; dense = true)`, then `sol(t)` (one-point solution) or `sol(t, :d43)`; without `dense = true`, `sol(t)` is an `ArgumentError` |
-| `FiniteVol` and `WENO` start from OrdinaryDiffEq's estimated first step, which falls back to `1e-6` s with a `dt_epsilon` warning on sharp or empty meshes | they always start from `dt = 1e-6` s; `solve_options = (; dt = ...)` overrides it |
+| `FiniteVol` and `WENO` start from OrdinaryDiffEq's estimated first step, which falls back to `1e-6` s with a `dt_epsilon` warning on sharp or empty meshes | they always start from `dt = 1e-6` s; the keyword `dt` overrides it |
 | a DQMOM node dissolving to `minimum_size` throws a `DomainError` | the solve stops at the crossing with `ReturnCode.Failure` and a one-time warning, keeping the trajectory up to it |
 | `ensemble.diagnostics[i]` as a `NamedTuple` | an `EnsembleSampleDiagnostics` with the same fields (`success`, `retcode`, `ode_stats`, `initial_conditions`, `convergence`, `reason`); `reason` is now the failure message as text |
 | `rule.diagnostics.status == :deflated` (also `:ok`, `:empty`) | `rule.diagnostics.status == QuadratureStatus.Deflated` (`QuadratureStatus.OK`, `.Empty`), a scoped enum like `ReturnCode` |
+
+### Integrator keywords
+
+`solve_options` is removed from `solve`, `EstimationProblem`, `remake` and
+`predict`. Its entries are now plain keywords, as in OrdinaryDiffEq. Passing it is
+an `ArgumentError`. Default results are unchanged.
+
+| Before | After |
+| --- | --- |
+| `solve(problem, solver; solve_options = (; reltol = 1e-9, dtmax = 10.0))` | `solve(problem, solver; reltol = 1e-9, dtmax = 10.0)` |
+| `EstimationProblem(...; solve_options = (; maxiters = 10_000))`, and the same in `predict` | `EstimationProblem(...; maxiters = 10_000)` |
+| `remake(estimation; solve_options = (; reltol = 1e-9))` replaced all options | `remake(estimation; reltol = 1e-9)` replaces that one and keeps the others |
+| `solve(steady_problem, solver; solve_options = (; reltol, abstol))` | set the integrator tolerances on the solver, `MoM(; reltol, abstol)`; the keywords `reltol` and `abstol` of a steady `solve` remain the residual tolerances. The integrator's `reltol` is never looser than the residual tolerances need |
+| `callback_factory = odeproblem -> callback` for a callback without its own state | `callback = callback`; `callback_factory` remains for a fresh callback per solve |
+| a loop or `Threads.@threads` over `solve(remake(problem; ...), solver)` | `solve(EnsembleProblem(problem; prob_func), solver, EnsembleThreads(); trajectories)` |

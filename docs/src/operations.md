@@ -125,7 +125,9 @@ the integration failed (`steady.diagnostics.ode_retcode` keeps the raw ODE
 code). The relaxation settings are keywords of the steady `solve`:
 `relaxation_horizon`, `minimum_relaxation`, `reltol`, `abstol` (steady
 residual tolerances, as in SciML's `DynamicSS`; integrator tolerances belong to
-the solver), `residual_scales` and `balance_reltol`. `autonomous` and the
+the solver, e.g. `MoM(reltol = 1e-12)`), `residual_scales` and `balance_reltol`.
+Other keywords, such as `callback`, `dtmax` and `maxiters`, go to the integrator
+as in a transient `solve`. `autonomous` and the
 initial guess `u0` (a complete state in the solver's layout) are keywords of
 `CrystallisationSteadyStateProblem`. The default relaxation horizon is
 `250 × residence time` for direct solving and prepared steady inference;
