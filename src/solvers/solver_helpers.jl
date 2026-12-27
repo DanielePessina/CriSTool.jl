@@ -382,8 +382,13 @@ function _solve_crystallisation_ode(problem::DiscretisedProblem, odeproblem,
     solve_callback = CallbackSet(_solver_callbacks(problem, odeproblem), auto_callback,
                                  user_callback)
     return solve(odeproblem, algorithm; selected_options..., abstol = abstol,
-                 saveat = saveat, callback = solve_callback)
+                 saveat = saveat, _reached_end_option(saveat)..., callback = solve_callback)
 end
+
+# A step `saveat` saves the time the solve reached even when it stops early. Older
+# OrdinaryDiffEqCore releases do so only with an explicit `save_end`.
+_reached_end_option(save_step::Real) = (; save_end = true)
+_reached_end_option(save_times) = (;)
 
 """
     _solver_initial_step(solver) -> NamedTuple
@@ -413,8 +418,9 @@ end
     _checked_saveat(saveat, tspan)
 
 `saveat` as `solve` passes it to the ODE solver. A number is a save step (s)
-from `t0`, with `tf` also saved; a collection lists the save times, strictly
-increasing inside `tspan`; an empty collection saves every accepted step.
+from `t0`, with `tf` (or the time an early stop reached) also saved; a
+collection lists the save times, strictly increasing inside `tspan`; an empty
+collection saves every accepted step.
 """
 function _checked_saveat(save_step::Real, tspan::Tuple{Float64, Float64})
     isfinite(save_step) && save_step > 0 ||
@@ -489,13 +495,16 @@ end
 
 # Save times read from a dense solve; they match the non-dense solve with the same
 # `saveat`. Without saveat, every step. Otherwise the requested times the solve
-# reached (a step `saveat` also saves the span end), plus the crossing time when
-# the DQMOM boundary forces a save there and stops the solve with `ReturnCode.Failure`.
+# reached, plus the reached end itself for a step `saveat`, or when the DQMOM
+# boundary forces a save there and stops the solve with `ReturnCode.Failure`.
 _dense_save_times(save_times::Vector{Float64}, dense_solution) =
     isempty(save_times) ? copy(dense_solution.t) : _reached_save_times(save_times, dense_solution)
 function _dense_save_times(save_step::Float64, dense_solution)
     start_time, end_time = dense_solution.prob.tspan
-    return _reached_save_times(unique!(push!(collect(start_time:save_step:end_time), end_time)), dense_solution)
+    # OrdinaryDiffEq's own grid; `start_time:save_step:end_time` can round to other times.
+    step_times = [start_time; (start_time + save_step):save_step:end_time]
+    reached_times = _reached_save_times(step_times, dense_solution)
+    return unique!(push!(reached_times, last(dense_solution.t)))
 end
 function _reached_save_times(save_times::Vector{Float64}, dense_solution)
     reached_end = last(dense_solution.t)

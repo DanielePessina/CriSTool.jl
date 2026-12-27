@@ -40,7 +40,8 @@ returns a validated copy with the named settings replaced.
 `tspan = (t0, tf)` seconds. Like an `ODEProblem` it holds no numerical method:
 `solve(problem, solver; saveat)` picks the solver, so one problem can be solved
 with several. `saveat` is a save step (t0, every step and tf are saved) or a
-vector of times inside `tspan`; without it every accepted step is saved.
+vector of times inside `tspan`; without it every accepted step is saved. If the
+solve stops early, a save step also saves the last time it reached.
 Dense output is opt-in: `solve(problem, solver; saveat, dense = true)` keeps the
 integrator's interpolant, so `trajectory(t)` is the one-point solution at any
 `t` in the solved span and `trajectory(t, :d43)` one observable value there.
