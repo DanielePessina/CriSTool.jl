@@ -307,3 +307,18 @@ an `ArgumentError`. Default results are unchanged.
 | `solve(steady_problem, solver; solve_options = (; reltol, abstol))` | set the integrator tolerances on the solver, `MoM(; reltol, abstol)`; the keywords `reltol` and `abstol` of a steady `solve` remain the residual tolerances. The integrator's `reltol` is never looser than the residual tolerances need |
 | `callback_factory = odeproblem -> callback` for a callback without its own state | `callback = callback`; `callback_factory` remains for a fresh callback per solve |
 | a loop or `Threads.@threads` over `solve(remake(problem; ...), solver)` | `solve(EnsembleProblem(problem; prob_func), solver, EnsembleThreads(); trajectories)` |
+
+### Time-step limit on `FiniteVol` and `WENO`
+
+Both mesh solvers now have a `cfl` option, by default 0.5. `FiniteVol` had no
+limit before, which could make its gradients badly wrong; `WENO` had a fixed limit
+of 0.9. Results shift slightly: `d43` changed by up to 5e-6 (relative) in our
+comparisons. Solves with weak breakage need about 1.1 to 2.3 times more
+right-hand-side evaluations, those with length-dependent growth up to about 1.7
+times more, and most others are unchanged.
+
+| Before | After |
+| --- | --- |
+| `FiniteVol()`, no limit | `FiniteVol(cfl = Inf)`, or `callback = CallbackSet()` for one call; do not use gradients of such a solve |
+| `WENO()`, fixed limit 0.9 | `WENO(cfl = 0.9)` |
+| `callback = CallbackSet()`, the same as no callback | turns the time-step limit off; leave `callback` out, or pass `nothing`, to keep it |

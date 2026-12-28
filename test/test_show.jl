@@ -71,7 +71,9 @@ end
         FiniteVol
           mesh:       100 cells over 0.0 … 80.0 µm
           tolerances: reltol = 0.0001, abstol = 1.0e-10
-          stepper:    solver default"""
+          stepper:    solver default
+          step limit: cfl = 0.5"""
+    @test occursin("step limit: none", show_plain(WENO(cfl = Inf)))
     @test show_plain(QMOM(nquadrature = 2, timestepping_algorithm = Tsit5())) == """
         QMOM
           quadrature: 2 nodes, moments µ0 … µ3

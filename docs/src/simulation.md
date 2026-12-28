@@ -155,7 +155,10 @@ All solves share one `callback`. When the callback has mutable state of its own,
 pass `callback_factory = odeproblem -> callback` instead: it builds a fresh one
 for each solve, which threaded ensembles and dual-number solves need. If you
 give both, both run, `callback` first. Either way they run after the package
-callbacks.
+callbacks. On `FiniteVol` and `WENO` those include a time-step limit, which an
+explicitly empty `callback = CallbackSet()` turns off; see
+[Time-step limit on the mesh solvers](solvers.md#Time-step-limit-on-the-mesh-solvers)
+before you do.
 
 ## Ensembles
 

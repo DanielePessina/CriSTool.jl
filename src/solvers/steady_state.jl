@@ -593,8 +593,8 @@ function _relax_to_steady(problem::DiscretisedProblem, ode_problem, algorithm;
             residual_limit / (100 * sqrt(length(ode_problem.u0)))),
         dtmax = residence_time / 4), NamedTuple(ode_options))
     raw_solution = _solve_crystallisation_ode(
-        problem, active_ode_problem, algorithm, [end_time]; integration_options...,
-        callback = CallbackSet(convergence_callback, callback), callback_factory)
+        problem, active_ode_problem, algorithm, [end_time], convergence_callback;
+        integration_options..., callback, callback_factory)
     return (; ode_problem = active_ode_problem, raw_solution, steady_settings, integration_options,
               residual_limit, residence_time, reference_scales, population_scaling)
 end

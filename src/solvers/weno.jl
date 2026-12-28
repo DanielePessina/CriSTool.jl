@@ -322,43 +322,6 @@ _mesh_boundary_fluxes(::WENO, flux_cache, numberdensity, net_growth, nucleation_
 
 _mesh_solver_cache(::WENO, problem) = DiffCache(zeros(problem.solver.meshsize + 4))
 
-"""Per-cell net growth buffer of the CFL callback; a scalar growth law needs none."""
-_weno_cfl_growth_cache(::Val{false}, problem) = nothing
-_weno_cfl_growth_cache(::Val{true}, problem) = DiffCache(zeros(problem.solver.meshsize))
-
-"""
-    _weno_cfl_callback(problem, time_scalar_type) -> DiscreteCallback
-
-Fresh CFL step limiter for one WENO solve. Stage/step limiter hooks discard
-returned values. This solve-local callback instead caps the next step from the
-accepted-state transport rate, including initialization. For varying rates
-this is a local CFL estimate, not a guarantee about every intermediate stage.
-"""
-function _weno_cfl_callback(CryProblem::DiscretisedProblem, time_scalar_type::Type)
-    growth_layout = _mesh_growth_layout(CryProblem)
-    growth_rate_cache_dc = _weno_cfl_growth_cache(growth_layout, CryProblem)
-    weno_cfl_bound(numerical_state, kinetic_parameters, simulation_time) =
-        _signed_cfl(CryProblem.solver.cell_dL,
-                    _mesh_net_growth(growth_layout, growth_rate_cache_dc, kinetic_parameters,
-                                     CryProblem, numerical_state, simulation_time);
-                    courant = 0.9)
-    configured_dtmax = Ref(time_scalar_type(Inf))
-    bounded_weno_cfl = (numerical_state, kinetic_parameters, simulation_time) ->
-        min(configured_dtmax[], SciMLBase.value(
-            weno_cfl_bound(numerical_state, kinetic_parameters, simulation_time)))
-    cfl_step_callback = StepsizeLimiter(bounded_weno_cfl;
-        safety_factor = one(time_scalar_type), cached_dtcache = zero(time_scalar_type))
-    initialize_weno_cfl = (callback, numerical_state, simulation_time, integrator) -> begin
-        # Preserve an explicit dtmax, even when a slower rate
-        # would permit a larger CFL step later in the simulation.
-        configured_dtmax[] = integrator.opts.dtmax
-        cfl_step_callback.initialize(callback, numerical_state, simulation_time, integrator)
-    end
-    return DiscreteCallback(cfl_step_callback.condition,
-        cfl_step_callback.affect!; initialize = initialize_weno_cfl,
-        save_positions = (false, false))
-end
-
 @inline _fill_mesh_flux!(::WENO, padding, face_flux, numberdensity, net_growth,
                          nucleation_rate) =
     _fill_weno_flux!(face_flux, numberdensity, net_growth, nucleation_rate, padding)
@@ -374,6 +337,3 @@ function crystallisation_odeproblem(solver::WENO, CryProblem::DiscretisedProblem
     ODEprob = ODEProblem(weno_rhs!, utyped, tspan, kinetic_values)
     return (ODEprob, _timestepping_algorithm(solver, signed_growth_transport ? SSPRK43() : Tsit5()))
 end
-
-_solver_callbacks(solver::WENO, problem::DiscretisedProblem, odeproblem) =
-    _weno_cfl_callback(problem, typeof(float(first(odeproblem.tspan))))
