@@ -233,6 +233,32 @@ end
         DI.AutoFiniteDifferences(FiniteDifferences.central_fdm(5, 1; max_range = 3e-3)), zeros(2)) rtol = 1e-6
 end
 
+@testset "Final solute does not depend on the rates once it reaches solubility" begin
+    solubility_growth = EmpiricalGrowth(growth_coefficient = 3e-8, growth_order = 1.0)
+    solubility_dissolution = ArrheniusDissolution(dissolution_coefficient = 1e-7, activation_energy = 0.0, dissolution_order = 1.0)
+    solubility_model = CrystallisationModel(fixture_system; growth = solubility_growth, dissolution = solubility_dissolution)
+    for solubility_solver in (MoM(), QMOM(), DQMOM(), FiniteVol(meshsize = 60, lmax = 60e-6), WENO(meshsize = 60, lmax = 60e-6)),
+            (starting_concentration, transient_time) in ((12.0, 200.0), (9.8, 60.0))
+        solubility_problem = CrystallisationProblem(solubility_model, RunConditions(temperature = 293.15,
+            concentration = starting_concentration, crystals = LogNormalInitialCrystals(mass_concentration = 2.0,
+                d43 = 12e-6, geometric_std = 1.25)), (0.0, 20_000.0))
+        # Mid-run and final concentration against relative changes of both rate coefficients.
+        solubility_concentrations(log_factors; solve_options...) = solve(remake(solubility_problem;
+                p = solubility_problem.p .* [exp(log_factors[1]), 1.0, exp(log_factors[2]), 1.0, 1.0]), solubility_solver;
+            saveat = [0.0, transient_time, 20_000.0], solve_options...).concentration[2:3]
+        forward_jacobian = DI.jacobian(solubility_concentrations, gradient_forward_backend, zeros(2))
+        # Central differences with a 2 % step: the final solute stops anywhere within 1e-5 kg/m³
+        # of the solubility, which a smaller step would amplify.
+        difference_jacobian = mapreduce(hcat, ([0.02, 0.0], [0.0, 0.02])) do factor_step
+            (solubility_concentrations(factor_step; reltol = 1e-10, abstol = 1e-12) -
+             solubility_concentrations(-factor_step; reltol = 1e-10, abstol = 1e-12)) ./ 0.04
+        end
+        @test maximum(abs, forward_jacobian[1, :]) > 0.03
+        @test forward_jacobian ≈ difference_jacobian atol = 1e-3
+        @test forward_jacobian[2, :] ≈ [0.0, 0.0] atol = 1e-3
+    end
+end
+
 @testset "Gradient through a solve with a user callback" begin
     # Doubling the solute at 50 s gives C(100) = 2 C1(50) + (C1(100) - C1(50)) = C1(50) + C1(100),
     # where C1 is the undoubled closed form.

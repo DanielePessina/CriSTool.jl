@@ -50,6 +50,11 @@
     `solve(ensemble, solver, EnsembleThreads(); trajectories, saveat, ...)`.
   - `solve(...; dense = true)` without `saveat` keeps both sides of a callback's jump.
 
+- Growth and nucleation act for `S > 1 + 1e-6` and dissolution for `S < 1 - 1e-6`;
+  the limits were 1.001 and 0.999. Runs that reach equilibrium now end at the
+  solubility, with the matching gradients, and slow temperature cycles across
+  `S = 1` need far fewer steps.
+
 - Steady MSMPR gradients use the implicit function theorem: the tank relaxes on
   primal values and one linear solve at the steady state gives the derivatives,
   in direct solves and in `SteadyMode` estimation. A gradient now costs about one

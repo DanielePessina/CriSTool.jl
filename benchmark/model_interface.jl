@@ -27,7 +27,7 @@ function benchmark_model_interface()
     builtin_growth_law = benchmark_model.growth
     callable_growth_law = CallableGrowth((rate_values, rate_context) -> begin
         driving_force = supersaturation(rate_context)
-        driving_force > 1.001 ? rate_values.growth_coefficient * (driving_force - 1)^rate_values.growth_order : 0.
+        driving_force > 1 + 1e-6 ? rate_values.growth_coefficient * (driving_force - 1)^rate_values.growth_order : 0.
     end; parameters = (growth_coefficient = builtin_growth_law.growth_coefficient,
         growth_order = builtin_growth_law.growth_order))
     @test @inferred(growthrate(callable_growth_law, named_growth_values, rate_problem, rate_state, 0.)) ==

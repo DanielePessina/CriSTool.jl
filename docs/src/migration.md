@@ -307,3 +307,15 @@ an `ArgumentError`. Default results are unchanged.
 | `solve(steady_problem, solver; solve_options = (; reltol, abstol))` | set the integrator tolerances on the solver, `MoM(; reltol, abstol)`; the keywords `reltol` and `abstol` of a steady `solve` remain the residual tolerances. The integrator's `reltol` is never looser than the residual tolerances need |
 | `callback_factory = odeproblem -> callback` for a callback without its own state | `callback = callback`; `callback_factory` remains for a fresh callback per solve |
 | a loop or `Threads.@threads` over `solve(remake(problem; ...), solver)` | `solve(EnsembleProblem(problem; prob_func), solver, EnsembleThreads(); trajectories)` |
+
+### Rates near equilibrium
+
+The built-in rate laws now act much closer to `S = 1`. Runs that reach
+equilibrium end at the solubility instead of 0.1 % away from it, and their
+ForwardDiff gradients no longer keep the sensitivities of the moment the rates
+switched off. Runs that stay further than 0.1 % from equilibrium are unchanged.
+
+| Before | After |
+| --- | --- |
+| growth and nucleation act for `S > 1.001`, dissolution for `S < 0.999` | `S > 1 + 1e-6` and `S < 1 - 1e-6` |
+| a custom law copied from the guide with `S > 1.001 ? ... : 0.0` | change it to `S > 1 + 1e-6 ? ... : 0.0` for the same behaviour as the built-in laws |

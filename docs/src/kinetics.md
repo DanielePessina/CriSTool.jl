@@ -100,8 +100,15 @@ Dissolution laws form their own family, `AbstractDissolutionFunction`, and sit
 in the model's `dissolution` slot. Growth laws return a nonnegative rate and
 dissolution laws a nonpositive one; the solvers add them to obtain the signed
 net crystal growth rate. Positive values grow crystals and negative values
-dissolve them. The default equilibrium deadband is `|S - 1| ≤ 0.001`, where
-`S = c / saturation_concentration(problem, t)`.
+dissolve them. Growth and nucleation act for `S > 1 + 1e-6` and dissolution for
+`S < 1 - 1e-6`, where `S = c / saturation_concentration(problem, t)`. A run that
+reaches equilibrium therefore ends at the solubility, to about one part in a
+million or the solver tolerance, whichever is larger.
+
+If a `FiniteVol` model has both growth and dissolution with orders below 1, use
+`reltol = 1e-6` or smaller. Such rates change steeply near `S = 1`, and with the
+default tolerance the solution can bounce between growth and dissolution there.
+The solve then becomes very slow, and the crystal sizes can drift.
 
 ```julia
 dissolving_model = CrystallisationModel(LysozymeSystem();
@@ -123,10 +130,10 @@ and `WENO`. The analogous `EmpiricalLengthGrowth` model uses
 
 ```math
 G(L,S) = k_g(S-1)^{g}\left[1+\kappa_g\frac{L}{L_{ref}}\right]^{p_g},
-\qquad S > 1.001,
+\qquad S > 1 + 10^{-6},
 ```
 
-and returns zero in the equilibrium deadband. Its `Lref` is a configuration
+and returns zero otherwise. Its `Lref` is a configuration
 field (1 µm by default), not a fifth fit parameter. It is available to
 discretised solvers and to seeded DQMOM, which evaluates the rate at each
 quadrature node. QMOM and MoM retain scalar-rate restrictions.
@@ -195,7 +202,7 @@ end
 function nucleationrate(nf::CustomNucleation, parameters, prob, state, t)
     p = named_parameters(nf, parameters)
     S = supersaturation(prob, state, t)
-    return S > 1.001 ? exp(p.ln_prefactor) * (S - 1)^p.nucleation_order : 0.0
+    return S > 1 + 1e-6 ? exp(p.ln_prefactor) * (S - 1)^p.nucleation_order : 0.0
 end
 
 # --- Custom growth ---
@@ -207,7 +214,7 @@ end
 function growthrate(gf::CustomGrowth, parameters, prob, state, t)
     p = named_parameters(gf, parameters)
     S = supersaturation(prob, state, t)
-    return S > 1.001 ? p.growth_coefficient * (S - 1)^p.growth_order : 0.0
+    return S > 1 + 1e-6 ? p.growth_coefficient * (S - 1)^p.growth_order : 0.0
 end
 ```
 

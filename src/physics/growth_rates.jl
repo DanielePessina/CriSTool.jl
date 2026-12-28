@@ -43,8 +43,7 @@ growthrate_at_length(gf::AbstractScalarGrowthFunction,
     exp(-activation_energy / (gas_constant * temperature))
 
 @inline function _dissolution_drive(supersaturation_ratio)
-    tolerance = CRISTOOL_DISSOLUTION_EQUILIBRIUM_TOLERANCE
-    supersaturation_ratio < one(supersaturation_ratio) - tolerance ?
+    supersaturation_ratio < one(supersaturation_ratio) - CRISTOOL_EQUILIBRIUM_TOLERANCE ?
         one(supersaturation_ratio) - supersaturation_ratio :
         zero(supersaturation_ratio)
 end
@@ -239,9 +238,7 @@ end
                                      activation_energy,
                                      supersaturation_ratio, temperature,
                                      gas_constant)
-    threshold = one(supersaturation_ratio) +
-                CRISTOOL_DISSOLUTION_EQUILIBRIUM_TOLERANCE
-    return supersaturation_ratio > threshold ?
+    return _above_equilibrium(supersaturation_ratio) ?
            _growth_activation_rate(log10_growth_coefficient, activation_energy,
                                    temperature, gas_constant) *
            (supersaturation_ratio - one(supersaturation_ratio))^growth_order :
@@ -398,13 +395,13 @@ Calculate crystal growth rate using an empirical power law model.
 - `t`: Time in seconds.
 
 # Returns
-- Growth rate (m/s) if S > 1.001, otherwise 0
+- Growth rate (m/s) above equilibrium (`S > 1 + 1e-6`), otherwise 0
 """
 function growthrate(gf::EmpiricalGrowth, parameters::T, prob::DiscretisedProblem, state, t) where {T <: AbstractVector}
     p = _named_params(gf, parameters)
     S = supersaturation(prob, state, t)
     temp = temperature(prob.temp_profile, t)
-    return S > 1.001 ? p.growth_coefficient * (S - 1)^p.growth_order : _inactive_rate(parameters, S, temp)
+    return _above_equilibrium(S) ? p.growth_coefficient * (S - 1)^p.growth_order : _inactive_rate(parameters, S, temp)
 end
 
 """
@@ -428,9 +425,7 @@ positive so non-integer exponents remain real-valued.
     zero_type = promote_type(typeof(supersaturation_ratio),
                               eltype(parameters),
                               typeof(crystal_length))
-    growth_threshold = one(supersaturation_ratio) +
-                       CRISTOOL_DISSOLUTION_EQUILIBRIUM_TOLERANCE
-    supersaturation_ratio > growth_threshold || return zero(zero_type)
+    _above_equilibrium(supersaturation_ratio) || return zero(zero_type)
 
     size_factor_base = _length_size_factor_base(
         gf, named_parameters, crystal_length)
@@ -454,9 +449,7 @@ function growthrate!(destination::AbstractVector,
 
     named_parameters = _named_params(gf, parameters)
     supersaturation_ratio = supersaturation(prob, state, time)
-    growth_threshold = one(supersaturation_ratio) +
-                       CRISTOOL_DISSOLUTION_EQUILIBRIUM_TOLERANCE
-    if !(supersaturation_ratio > growth_threshold)
+    if !_above_equilibrium(supersaturation_ratio)
         @inbounds for mesh_index in eachindex(destination, mesh)
             zero_type = promote_type(typeof(supersaturation_ratio),
                                      eltype(parameters),
@@ -506,7 +499,7 @@ Power-law growth with an Arrhenius temperature dependence.
 - `t`: Time in seconds.
 
 # Returns
-- Growth rate (m/s) if S > 1.001, otherwise 0
+- Growth rate (m/s) above equilibrium (`S > 1 + 1e-6`), otherwise 0
 """
 function growthrate(gf::ArrheniusGrowth, parameters::T, prob::DiscretisedProblem, state, t) where {T <: AbstractVector}
     p = _named_params(gf, parameters)
@@ -530,7 +523,7 @@ Calculate crystal growth rate using Burton-Cabrera-Frank (BCF) surface diffusion
 - `t`: Time in seconds.
 
 # Returns
-- Growth rate (m/s) if S > 1.001, otherwise 0
+- Growth rate (m/s) above equilibrium (`S > 1 + 1e-6`), otherwise 0
 
 # Notes
 - Developed by Burton, Cabrera, and Frank (1951) for growth via screw dislocation geometry
@@ -541,7 +534,7 @@ function growthrate(gf::BCFGrowth, parameters::T, prob::DiscretisedProblem, stat
     p = _named_params(gf, parameters)
     S = supersaturation(prob, state, t)
     temp = temperature(prob.temp_profile, t)
-    return if S > 1.001
+    return if _above_equilibrium(S)
         p.growth_coefficient * temp / p.activation_temperature *
         (S - 1) *
         tanh(p.activation_temperature / (temp * log(S)))
@@ -565,7 +558,7 @@ Calculate crystal growth rate using Birth and Spread (B+S) model based on nuclea
 - `t`: Time in seconds.
 
 # Returns
-- Growth rate (m/s) if S > 1.001, otherwise 0
+- Growth rate (m/s) above equilibrium (`S > 1 + 1e-6`), otherwise 0
 
 # Notes
 - Based on O'Hara (1973) nucleation theory expression
@@ -577,7 +570,7 @@ function growthrate(gf::BirthSpreadGrowth, parameters::T, prob::DiscretisedProbl
     p = _named_params(gf, parameters)
     S = supersaturation(prob, state, t)
     temp = temperature(prob.temp_profile, t)
-    return if S > 1.001
+    return if _above_equilibrium(S)
         p.growth_coefficient *
         ((S - 1)^(2 / 3)) *
         (log(S))^(1 / 6) *

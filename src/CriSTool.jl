@@ -54,7 +54,8 @@ using StaticArrays
 # without scattering magic values across source files.
 const CRISTOOL_MOMENT_DENSITY_FLOOR = 1e-8
 const CRISTOOL_WENO_EPSILON = 1e-6
-const CRISTOOL_DISSOLUTION_EQUILIBRIUM_TOLERANCE = 1e-3
+# Growth and nucleation act for S > 1 + tolerance, dissolution for S < 1 - tolerance.
+const CRISTOOL_EQUILIBRIUM_TOLERANCE = 1e-6
 const CRISTOOL_DISSOLUTION_LREF = 1e-6
 # First integrator step (s) of mesh solvers: the step OrdinaryDiffEq's initial-step fallback takes.
 const CRISTOOL_MESH_INITIAL_STEP = 1e-6

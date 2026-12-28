@@ -24,13 +24,13 @@ Calculate nucleation rate using Classical Nucleation Theory (CNT).
 - `t`: Time in seconds.
 
 # Returns
-- Nucleation rate (number/m³/s) if S > 1.001, otherwise 0
+- Nucleation rate (number/m³/s) above equilibrium (`S > 1 + 1e-6`), otherwise 0
 """
 function nucleationrate(nf::CNTNucleation, parameters::T, prob::DiscretisedProblem, state, t) where {T <: AbstractVector}
     p = _named_params(nf, parameters)
     S = supersaturation(prob, state, t)
     temp = temperature(prob.temp_profile, t)
-    return if S > 1.001
+    return if _above_equilibrium(S)
         exp(p.ln_nucleation_prefactor) *
         S *
         exp(-16π * p.surface_energy^3 * prob.model.system.molecular_volume^2 /
@@ -54,12 +54,12 @@ Calculate nucleation rate using an empirical power law model.
 - `t`: Time in seconds.
 
 # Returns
-- Nucleation rate (number/m³/s) if S > 1.001, otherwise 0
+- Nucleation rate (number/m³/s) above equilibrium (`S > 1 + 1e-6`), otherwise 0
 """
 function nucleationrate(nf::EmpiricalNucleation, parameters::T, prob::DiscretisedProblem, state, t) where {T <: AbstractVector}
     p = _named_params(nf, parameters)
     S = supersaturation(prob, state, t)
-    return S > 1.001 ? 10^p.log10_nucleation_prefactor *
+    return _above_equilibrium(S) ? 10^p.log10_nucleation_prefactor *
                        (S - 1)^p.nucleation_order :
                        _inactive_rate(parameters, S)
 end
@@ -79,13 +79,13 @@ Calculate nucleation rate using empirical model with activation energy.
 - `t`: Time in seconds.
 
 # Returns
-- Nucleation rate (number/m³/s) if S > 1.001, otherwise 0
+- Nucleation rate (number/m³/s) above equilibrium (`S > 1 + 1e-6`), otherwise 0
 """
 function nucleationrate(nf::ArrheniusNucleation, parameters::T, prob::DiscretisedProblem, state, t) where {T <: AbstractVector}
     p = _named_params(nf, parameters)
     S = supersaturation(prob, state, t)
     temp = temperature(prob.temp_profile, t)
-    return S > 1.001 ?
+    return _above_equilibrium(S) ?
            exp(p.ln_nucleation_prefactor) *
            exp(-p.activation_energy / (CRISTOOL_GAS_CONSTANT * temp)) *
            (S - 1)^p.nucleation_order :
@@ -108,13 +108,13 @@ Calculate nucleation rate using Classical Nucleation Theory (CNT) without S fact
 - `t`: Time in seconds.
 
 # Returns
-- Nucleation rate (number/m³/s) if S > 1.001, otherwise 0
+- Nucleation rate (number/m³/s) above equilibrium (`S > 1 + 1e-6`), otherwise 0
 """
 function nucleationrate(nf::CNTNucleationNoSupersaturation, parameters::T, prob::DiscretisedProblem, state, t) where {T <: AbstractVector}
     p = _named_params(nf, parameters)
     S = supersaturation(prob, state, t)
     temp = temperature(prob.temp_profile, t)
-    return if S > 1.001
+    return if _above_equilibrium(S)
         exp(p.ln_nucleation_prefactor) *
         exp(-16π * p.surface_energy^3 * prob.model.system.molecular_volume^2 /
             (3(CRISTOOL_BOLTZMANN_CONSTANT * temp)^3 * (log(S))^2))
@@ -139,13 +139,13 @@ Calculate secondary nucleation rate proportional to third moment (crystal mass).
 - `t`: Time in seconds.
 
 # Returns
-- Secondary nucleation rate (number/m³/s) if S > 1.001, otherwise 0
+- Secondary nucleation rate (number/m³/s) above equilibrium (`S > 1 + 1e-6`), otherwise 0
 """
 function nucleationrate(nf::SecondaryNucleation, parameters::T, prob::DiscretisedProblem, state, t) where {T <: AbstractVector}
     p = _named_params(nf, parameters)
     S = supersaturation(prob, state, t)
     temp = temperature(prob.temp_profile, t)
-    return if S > 1.001
+    return if _above_equilibrium(S)
         base_rate = exp(p.ln_nucleation_prefactor) *
                     exp(-p.activation_energy / (CRISTOOL_GAS_CONSTANT * temp)) *
                     (S - 1)^p.nucleation_order

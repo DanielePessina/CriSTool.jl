@@ -258,12 +258,23 @@ end
     # CNT without the leading S factor differs by exactly S = 1.5.
     @test CriSTool.nucleationrate(CNTNucleationNoSupersaturation(38.0, 0.0007), [38.0, 0.0007], rate_problem, supersaturated_state, 0.0) * 1.5 ≈
           CriSTool.nucleationrate(CNTNucleation(38.0, 0.0007), [38.0, 0.0007], rate_problem, supersaturated_state, 0.0)
-    # Dissolution with zero activation energy: -(2e-9/60)(1 - 0.5)^1.5; inside
-    # the deadband (S = 0.9995) the rate is exactly zero.
+    # Dissolution with zero activation energy: -(2e-9/60)(1 - 0.5)^1.5; it still
+    # acts at S = 0.9995, -(2e-9/60)(5e-4)^1.5, and is exactly zero within 1e-6 of S = 1.
     @test CriSTool.dissolutionrate(ArrheniusDissolution(2e-9 / 60, 0.0, 1.5), [2e-9 / 60, 0.0, 1.5], rate_problem, undersaturated_state, 0.0) ≈
           -(2e-9 / 60) * sqrt(0.125)
     @test CriSTool.dissolutionrate(ArrheniusDissolution(2e-9 / 60, 0.0, 1.5), [2e-9 / 60, 0.0, 1.5], rate_problem,
-        numerics_state(3, 9.995), 0.0) == 0.0
+        numerics_state(3, 9.995), 0.0) ≈ -(2e-9 / 60) * 5e-4^1.5
+    @test CriSTool.dissolutionrate(ArrheniusDissolution(2e-9 / 60, 0.0, 1.5), [2e-9 / 60, 0.0, 1.5], rate_problem,
+        numerics_state(3, 10.0 * (1 - 0.5e-6)), 0.0) == 0.0
+    # Growth and nucleation switch at the same distance above S = 1.
+    for (switched_rate, switched_law, switched_values, rate_at_1_0005) in (
+            (CriSTool.growthrate, EmpiricalGrowth(1e-8, 1.0), [1e-8, 1.0], 5e-12),
+            (CriSTool.growthrate, ArrheniusGrowth(-8.0, 0.0, 1.0), [-8.0, 0.0, 1.0], 5e-12),
+            (CriSTool.nucleationrate, EmpiricalNucleation(10.0, 1.0), [10.0, 1.0], 5e6),
+            (CriSTool.nucleationrate, ArrheniusNucleation(0.0, 0.0, 1.0), [0.0, 0.0, 1.0], 5e-4))
+        @test switched_rate(switched_law, switched_values, rate_problem, numerics_state(3, 10.005), 0.0) ≈ rate_at_1_0005
+        @test switched_rate(switched_law, switched_values, rate_problem, numerics_state(3, 10.0 * (1 + 0.5e-6)), 0.0) == 0.0
+    end
     # Arrhenius growth with zero activation energy: 10^-8 (1.5 - 1)^2.
     @test CriSTool.growthrate(ArrheniusGrowth(-8.0, 0.0, 2.0), [-8.0, 0.0, 2.0], rate_problem, supersaturated_state, 0.0) ≈ 2.5e-9
     # Combined nucleation sums its components: 10^10·0.5² + 10^9·0.5¹.
@@ -337,7 +348,10 @@ end
         supersaturated_state, 0.0, 1.0e-6) ≈ 1.6875e-8 rtol = 1e-14
     CriSTool.growthrate!(growth_destination, length_growth, [3e-8, 2.0, 0.5, 2.0], rate_problem,
         numerics_state(3, 10.009), 0.0, length_mesh)
-    @test all(iszero, growth_destination)   # inside the S < 1.001 deadband
+    @test growth_destination ≈ [1.171875e-8, 1.6875e-8, 3.0e-8] .* (9e-4 / 0.5)^2 rtol = 1e-10
+    CriSTool.growthrate!(growth_destination, length_growth, [3e-8, 2.0, 0.5, 2.0], rate_problem,
+        numerics_state(3, 10.0 * (1 + 0.5e-6)), 0.0, length_mesh)
+    @test all(iszero, growth_destination)   # within 1e-6 of S = 1
     # A negative size factor 1 - 0.5·2.5 < 0 is a domain error, not NaN.
     @test_throws DomainError CriSTool.growthrate!(growth_destination, length_growth, [3e-8, 2.0, -0.5, 2.0],
         rate_problem, supersaturated_state, 0.0, [2.5e-6, 2.6e-6, 2.7e-6])

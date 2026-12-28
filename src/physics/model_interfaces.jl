@@ -27,6 +27,16 @@ every solver right-hand side that calls it.
 _rate_input_type(rate_input::Type) = rate_input
 _rate_input_type(rate_input) = typeof(rate_input)
 
+"""
+    _above_equilibrium(supersaturation_ratio)
+
+Whether growth and nucleation act at `S = supersaturation_ratio`. The tolerance
+keeps logarithms and powers of `S - 1` away from `S = 1`, and is small enough
+that the rate has all but vanished when it switches off.
+"""
+@inline _above_equilibrium(supersaturation_ratio) =
+    supersaturation_ratio > 1 + CRISTOOL_EQUILIBRIUM_TOLERANCE
+
 @inline _named_params(model, p::AbstractVector) = ComponentArray(p, paramaxis(model))
 @inline _named_params(_, p::ComponentArrays.ComponentArray) = p
 

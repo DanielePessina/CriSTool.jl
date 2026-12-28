@@ -498,6 +498,31 @@ end
     @test largest_accepted_step(length_cfl_problem, WENO(meshsize = 10, lmax = 100e-6); saveat = [0.0, 10.0]) <= 9 / 19 + 1e-12
 end
 
+@testset "Growth and dissolution end at the solubility" begin
+    # Solubility 10 kg/m³ and far more crystal surface than the solute needs, so
+    # every run is complete long before 20 000 s, from above and from below.
+    completion_growth = EmpiricalGrowth(growth_coefficient = 3e-8, growth_order = 1.0)
+    completion_dissolution = ArrheniusDissolution(dissolution_coefficient = 1e-7, activation_energy = 0.0, dissolution_order = 1.0)
+    completion_seed = LogNormalInitialCrystals(mass_concentration = 2.0, d43 = 12e-6, geometric_std = 1.25)
+    completion_model = CrystallisationModel(fixture_system; growth = completion_growth, dissolution = completion_dissolution)
+    for completion_solver in (MoM(), QMOM(), DQMOM(), FiniteVol(meshsize = 60, lmax = 60e-6), WENO(meshsize = 60, lmax = 60e-6)),
+            starting_concentration in (12.0, 9.8)
+        completed_trajectory = solve(CrystallisationProblem(completion_model, RunConditions(temperature = 293.15,
+            concentration = starting_concentration, crystals = completion_seed), (0.0, 20_000.0)), completion_solver;
+            saveat = [0.0, 20_000.0])
+        @test completed_trajectory.concentration[end] ≈ 10.0 atol = 3e-5
+    end
+    # A slow temperature cycle drags the solution back and forth across S = 1. The solute stays
+    # close to the solubility without the solver switching the rates on and off at every step.
+    cycled_temperature = CallableTemperature(elapsed_time -> 293.15 + 4 * sin(2π * elapsed_time / 7200))
+    cycled_trajectory = solve(CrystallisationProblem(CrystallisationModel(LysozymeSystem(); growth = completion_growth,
+            dissolution = completion_dissolution), RunConditions(temperature = cycled_temperature, concentration = 2.6,
+            crystals = LogNormalInitialCrystals(mass_concentration = 5.0, d43 = 12e-6, geometric_std = 1.25)),
+        (0.0, 28_800.0)), MoM(); saveat = [0.0, 28_800.0], maxiters = 20_000)
+    @test successful_retcode(cycled_trajectory)
+    @test cycled_trajectory.concentration[end] ≈ 2.4726827 rtol = 0.02
+end
+
 @testset "Integrator keywords and callbacks act as in OrdinaryDiffEq" begin
     # Constant growth ignores the solute, so a dose of 2 kg/m³ at 50 s adds exactly 2 afterwards.
     keyword_problem = CrystallisationProblem(fixture_translation_model(), fixture_seeded_conditions(), (0.0, 100.0))

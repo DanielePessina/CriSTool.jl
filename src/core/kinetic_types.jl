@@ -42,7 +42,7 @@ abstract type AbstractDissolutionFunction end
     AbstractScalarDissolutionFunction <: AbstractDissolutionFunction
 
 Dissolution laws whose rate is independent of crystal length. The rate is
-negative below saturation and zero in the equilibrium deadband.
+negative below saturation (`S < 1 - 1e-6`) and zero otherwise.
 """
 abstract type AbstractScalarDissolutionFunction <: AbstractDissolutionFunction end
 
