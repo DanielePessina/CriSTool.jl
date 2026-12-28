@@ -120,3 +120,18 @@ and more accurate. With dissolution WENO keeps SSPRK43, whose strong-stability
 property guards signed transport near extinction; Tsit5 is cheaper there too
 but not uniformly more accurate (concentration at extinction). Pass
 `alg = Tsit5()` to `solve` to choose it.
+
+## Time steppers with breakage (`breakage_stepping.jl`)
+
+Compares the default time stepper with ROCK2 and ROCK4 on `FiniteVol` and `WENO`
+solves with breakage. It reports time, value error and gradient error against a
+tight-tolerance solve on the same mesh. ROCK4 needs `OrdinaryDiffEqStabilizedRK`
+2.4 or later, which the version pins of `benchmark/Project.toml` exclude, so the
+script runs in its own environment:
+
+```sh
+julia --project=@cristool-breakage -e 'using Pkg; Pkg.develop(path = "."); Pkg.add(["ForwardDiff", "OrdinaryDiffEqTsit5", "OrdinaryDiffEqStabilizedRK", "OrdinaryDiffEqVerner"])'
+julia --project=@cristool-breakage benchmark/breakage_stepping.jl batch
+```
+
+The script header lists the other groups and defines each error.
