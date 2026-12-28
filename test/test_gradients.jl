@@ -233,6 +233,34 @@ end
         DI.AutoFiniteDifferences(FiniteDifferences.central_fdm(5, 1; max_range = 3e-3)), zeros(2)) rtol = 1e-6
 end
 
+@testset "Mesh gradients hold where error control allows CFL numbers near one" begin
+    # Without a step limit the derivatives of these solves grow by 1e6 and more
+    # while the d43 values stay accurate to 1e-5.
+    limited_conditions = RunConditions(temperature = 293.15, concentration = 18.0,
+        crystals = LogNormalInitialCrystals(mass_concentration = 0.25, d43 = 12e-6, geometric_std = 1.25))
+    limited_growth = EmpiricalGrowth(growth_coefficient = 1e-9 / 60, growth_order = 3.0)
+    growth_only_model = CrystallisationModel(LysozymeSystem(); growth = limited_growth)
+    weak_breakage_model = CrystallisationModel(LysozymeSystem(); growth = limited_growth,
+        breakage = UniformBreakage(ln_breakage_coefficient = log(1e-9), breakage_size_exponent = 1.0))
+    # Final d43 (µm) against relative changes of the growth coefficient and order.
+    function limited_final_d43(log_factors, limited_model, mesh_solver; solve_options...)
+        limited_problem = CrystallisationProblem(limited_model, limited_conditions, (0.0, 14_400.0))
+        scaled_parameters = [exp.(log_factors) .* limited_problem.p[1:2]; limited_problem.p[3:end]]
+        return 1e6 * solve(remake(limited_problem; p = scaled_parameters), mesh_solver;
+            saveat = [0.0, 14_400.0], solve_options...).d43[end]
+    end
+    for (limited_model, mesh_solver) in ((weak_breakage_model, FiniteVol(meshsize = 200)),
+            (growth_only_model, FiniteVol(meshsize = 200, abstol = 1e6)),
+            (growth_only_model, WENO(meshsize = 100, abstol = 1e10)))
+        forward_gradient = DI.gradient(log_factors -> limited_final_d43(log_factors, limited_model, mesh_solver),
+            gradient_forward_backend, zeros(2))
+        # Finite differences of a tight solve, which do not depend on the differentiated steps.
+        difference_gradient = DI.gradient(log_factors -> limited_final_d43(log_factors, limited_model, mesh_solver;
+                reltol = 1e-8, abstol = 1e-10), DI.AutoFiniteDifferences(FiniteDifferences.central_fdm(3, 1; max_range = 1e-3)), zeros(2))
+        @test forward_gradient ≈ difference_gradient rtol = 1e-3
+    end
+end
+
 @testset "Gradient through a solve with a user callback" begin
     # Doubling the solute at 50 s gives C(100) = 2 C1(50) + (C1(100) - C1(50)) = C1(50) + C1(100),
     # where C1 is the undoubled closed form.

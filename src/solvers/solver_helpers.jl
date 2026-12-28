@@ -21,7 +21,7 @@ end
     _solver_callbacks(problem, odeproblem) -> callback or `nothing`
 
 Package event callbacks of `problem.solver` for one solve of `odeproblem`
-(dissolution extinction, node removal, WENO CFL limiting). ODE templates never
+(dissolution extinction, node removal). ODE templates never
 store callbacks: callbacks can hold mutable event state, so each solve builds
 its own and templates stay immutable and shareable. Each solver type with
 events provides one `_solver_callbacks(solver, problem, odeproblem)` method.
@@ -29,6 +29,21 @@ events provides one `_solver_callbacks(solver, problem, odeproblem)` method.
 _solver_callbacks(problem::DiscretisedProblem, odeproblem) =
     _solver_callbacks(problem.solver, problem, odeproblem)
 _solver_callbacks(solver::AbstractSolver, problem::DiscretisedProblem, odeproblem) = nothing
+
+"""
+    _default_step_limit(callback, problem, odeproblem) -> callback or `nothing`
+
+The step limit that a solve applies by default: the CFL limit of a mesh solver.
+An explicitly empty user callback, `callback = CallbackSet()`, opts out; any
+other callback is added to the limit.
+"""
+_default_step_limit(callback, problem::DiscretisedProblem, odeproblem) =
+    _step_limit_callback(problem.solver, problem, odeproblem)
+_default_step_limit(::CallbackSet{Tuple{}, Tuple{}}, problem::DiscretisedProblem, odeproblem) = nothing
+_step_limit_callback(solver::AbstractSolver, problem::DiscretisedProblem, odeproblem) = nothing
+
+"""Check the step-limit settings of a solver; only mesh solvers have one."""
+_validate_step_limit(solver::AbstractSolver) = nothing
 
 """Configured algorithm of `solver`, or `default_algorithm` when it is `nothing`."""
 _timestepping_algorithm(solver::AbstractSolver, default_algorithm) =
@@ -216,15 +231,16 @@ end
     return zero(growth_rate)
 end
 
-@inline function _signed_cfl(cell_dL, growth_rate; courant = 0.99)
+"""Largest step that keeps `|growth_rate| dt / cell_dL` within `cfl`; `Inf` without transport."""
+@inline function _cfl_step_bound(cell_dL, cfl, growth_rate)
     speed = abs(growth_rate)
-    return speed == zero(speed) ? Inf : courant * cell_dL / speed
+    return speed == zero(speed) ? Inf : cfl * cell_dL / speed
 end
 
-@inline function _signed_cfl(cell_dL, net_growth_rates::AbstractVector; courant = 0.99)
+@inline function _cfl_step_bound(cell_dL, cfl, net_growth_rates::AbstractVector)
     isempty(net_growth_rates) && return Inf
     speed = maximum(abs, net_growth_rates)
-    return speed == zero(speed) ? Inf : courant * cell_dL / speed
+    return speed == zero(speed) ? Inf : cfl * cell_dL / speed
 end
 
 """
@@ -363,15 +379,17 @@ _primal_error_norm(error_values::AbstractArray, time) =
          length(error_values))
 
 """
-    _solve_crystallisation_ode(problem, odeproblem, algorithm, saveat;
+    _solve_crystallisation_ode(problem, odeproblem, algorithm, saveat, event_callback=nothing;
                               dense=false, callback=nothing, callback_factory=nothing, ode_options...)
 
 Shared direct/prepared option policy. The user's `callback` and the fresh one
 that `callback_factory(odeproblem)` builds for this solve are composed with the
-package safety callbacks. `ode_options` override the package defaults.
+package callbacks: the solver's events, its default step limit (which
+`callback = CallbackSet()` turns off) and `event_callback`, the caller's own
+package event. `ode_options` override the package defaults.
 """
 function _solve_crystallisation_ode(problem::DiscretisedProblem, odeproblem,
-                                    algorithm, saveat;
+                                    algorithm, saveat, event_callback = nothing;
                                     dense::Bool = false, callback = nothing,
                                     callback_factory = nothing, ode_options...)
     solver_defaults = (reltol = problem.solver.reltol,
@@ -385,7 +403,9 @@ function _solve_crystallisation_ode(problem::DiscretisedProblem, odeproblem,
                                               selected_options.abstol, scalar_type;
                                               reltol = selected_options.reltol)
     # Package events precede the tolerance and user callbacks.
-    solve_callback = CallbackSet(_solver_callbacks(problem, odeproblem), auto_callback,
+    solve_callback = CallbackSet(_solver_callbacks(problem, odeproblem),
+                                 _default_step_limit(callback, problem, odeproblem),
+                                 auto_callback, event_callback,
                                  _user_callbacks(callback, callback_factory, odeproblem))
     return solve(odeproblem, algorithm; selected_options..., abstol = abstol,
                  saveat = saveat, _reached_end_option(saveat)..., callback = solve_callback)
@@ -466,7 +486,9 @@ default the solver's own), `tstops`, `maxiters`, `dtmax`, ... Unknown keywords
 are an error, and so are the ones CriSTool sets itself, such as `save_idxs`.
 
 `callback` takes any SciML callback or `CallbackSet`; it runs after the package
-callbacks and sees the solver's numerical state, `integrator.u`. One that
+callbacks and sees the solver's numerical state, `integrator.u`. It is added to
+the CFL step limit of `FiniteVol` and `WENO` (their `cfl` field), except that an
+explicitly empty `callback = CallbackSet()` turns that limit off. A callback that
 changes the state needs its default `save_positions` when `dense = true`,
 because the interpolant cannot otherwise represent the jump.
 `callback_factory(odeproblem)` instead builds a fresh callback for each solve,

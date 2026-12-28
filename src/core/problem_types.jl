@@ -266,6 +266,7 @@ solve or prepared run is built; the hot RHS only evaluates the already
 validated rate laws.
 """
 function _validate_discretised_problem(problem::DiscretisedProblem)
+    _validate_step_limit(problem.solver)
     _validate_solver_kinetics(problem.solver, problem)
     _validate_initial_population_block(problem, problem.initial_population)
     return problem

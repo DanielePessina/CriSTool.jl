@@ -42,6 +42,11 @@ Fields:
 - `auto_abstol::Bool`: `false` uses the fixed `abstol`/`reltol` pair; `true` attaches
 the DiffEqCallbacks `AutoAbstol` callback (per-component running absolute tolerance
 `abstol[i] = max(configured floor[i], max(|u[i]| so far) * reltol)`) for disparate-scale states.
+- `cfl::Float64`: Largest time step as a CFL number, `|G| dt / cell_dL`, with `G` the net
+  growth or dissolution rate at the start of the step (default: 0.5; `Inf` removes the
+  limit). Above about 0.8, gradients can be badly wrong although the simulated values stay
+  accurate. An explicitly empty `callback = CallbackSet()` also turns the limit off for
+  one `solve`.
 """
 Base.@kwdef @concrete struct FiniteVol <: AbstractDiscretisedSolver
     meshsize::Int64 = 200
@@ -59,6 +64,7 @@ Base.@kwdef @concrete struct FiniteVol <: AbstractDiscretisedSolver
     reltol::Float64 = 1e-4
     abstol::Float64 = 1e-10
     auto_abstol::Bool = false
+    cfl::Float64 = 0.5
 end
 
 """
@@ -80,6 +86,11 @@ Fields:
 - `auto_abstol::Bool`: `false` uses the fixed `abstol`/`reltol` pair; `true` attaches
 the DiffEqCallbacks `AutoAbstol` callback (per-component running absolute tolerance
 `abstol[i] = max(configured floor[i], max(|u[i]| so far) * reltol)`) for disparate-scale states.
+- `cfl::Float64`: Largest time step as a CFL number, `|G| dt / cell_dL`, with `G` the net
+  growth or dissolution rate at the start of the step (default: 0.5, as in `FiniteVol`; `Inf` removes the
+  limit). Above about 0.8, gradients can be badly wrong although the simulated values stay
+  accurate. An explicitly empty `callback = CallbackSet()` also turns the limit off for
+  one `solve`.
 """
 Base.@kwdef @concrete struct WENO <: AbstractDiscretisedSolver
     meshsize::Int64 = 200
@@ -95,6 +106,7 @@ Base.@kwdef @concrete struct WENO <: AbstractDiscretisedSolver
     reltol::Float64 = 1e-4
     abstol::Float64 = 1e-10
     auto_abstol::Bool = false
+    cfl::Float64 = 0.5
 end
 
 """

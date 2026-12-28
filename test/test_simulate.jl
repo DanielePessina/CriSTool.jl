@@ -460,42 +460,86 @@ CriSTool.growthrate(::SimulateLinearGrowth, kinetic_parameters, configured_run, 
     @test_throws "reltoll" solve(draining_problem, MoM(); reltoll = 1e-3)
 end
 
-@testset "WENO applies a solve-local physical timestep cap" begin
+@testset "Mesh solvers cap each step at the CFL option" begin
     # Empty population at C = 2 > C_sat = 1: the exact solution is constant,
     # so error control alone would take huge steps. With 10 µm cells and
-    # |G| = 1 µm/s the CFL cap is 0.9·10 = 9 s.
+    # |G| = 1 µm/s the cap is cfl·10 s: 5 s by default.
     cfl_system = CrystallisationSystem(saturation_model = ConstantSolubility(1.0), crystal_density = 1000.0, volume_shape_factor = 1.0)
     cfl_conditions = RunConditions(temperature = 293.15, concentration = 2.0)
+    cfl_problem_of(growth; horizon = 100.0) =
+        CrystallisationProblem(CrystallisationModel(cfl_system; growth), cfl_conditions, (0.0, horizon))
     accepted_times = Float64[]
     step_observer = CriSTool.DiscreteCallback((ode_state, elapsed_time, integrator) -> true,
         integrator -> push!(accepted_times, integrator.t); save_positions = (false, false))
-    function largest_accepted_step(cfl_problem, cfl_solver; saveat = [0.0, 100.0], step_options...)
+    # Largest accepted step of any solve that runs `observed_solve`; each solve starts at time zero.
+    function largest_accepted_step(observed_solve)
         empty!(accepted_times)
-        push!(accepted_times, 0.0)
-        cfl_trajectory = solve(remake(cfl_problem; tspan = simulate_saved_span(saveat)), cfl_solver;
-            saveat, callback = step_observer, step_options...)
-        @test cfl_trajectory.concentration == fill(2.0, length(saveat))
-        return maximum(diff(accepted_times))
+        observed_solve()
+        return maximum(max.(diff([0.0; accepted_times]), 0.0))
     end
-    for transport_speed in (1.0, -1.0)
-        cfl_problem = CrystallisationProblem(
-            CrystallisationModel(cfl_system; growth = fixture_constant_growth(speed = transport_speed)),
-            cfl_conditions, (0.0, 100.0))
-        cfl_solver = WENO(meshsize = 10, lmax = 100e-6, timestepping_algorithm = transport_speed < 0 ? SSPRK43() : nothing)
-        @test largest_accepted_step(cfl_problem, cfl_solver) <= 9.0 + 1e-12
+    for mesh_type in (FiniteVol, WENO), transport_speed in (1.0, -1.0)
+        cfl_problem = cfl_problem_of(fixture_constant_growth(speed = transport_speed))
+        timestepping_algorithm = transport_speed < 0 ? SSPRK43() : nothing
+        observed_step(; cfl_setting = (;), step_options...) = largest_accepted_step() do
+            cfl_trajectory = solve(cfl_problem, mesh_type(; meshsize = 10, lmax = 100e-6, timestepping_algorithm, cfl_setting...);
+                saveat = [0.0, 100.0], callback_factory = odeproblem -> step_observer, step_options...)
+            @test cfl_trajectory.concentration == [2.0, 2.0]
+        end
+        @test observed_step() ≈ 5.0
+        @test observed_step(cfl_setting = (; cfl = 0.9)) ≈ 9.0
         # A tighter user dtmax wins; it must not leak into the next solve.
-        @test largest_accepted_step(cfl_problem, cfl_solver; dtmax = 2.0) <= 2.0 + 1e-12
-        @test 2.0 < largest_accepted_step(cfl_problem, cfl_solver) <= 9.0 + 1e-12
+        @test observed_step(dtmax = 2.0) ≈ 2.0
+        @test observed_step() ≈ 5.0
         # A fixed user dt larger than the cap is still capped.
-        @test largest_accepted_step(cfl_problem, cfl_solver; adaptive = false, dt = 50.0) <= 9.0 + 1e-12
+        @test observed_step(adaptive = false, dt = 50.0) ≈ 5.0
+        # An ordinary callback is added to the limit; an empty CallbackSet and cfl = Inf remove it.
+        @test observed_step(callback = step_observer) ≈ 5.0
+        @test observed_step(callback = CriSTool.CallbackSet()) > 20.0
+        @test observed_step(cfl_setting = (; cfl = Inf)) > 20.0
+        @test observed_step(callback = CriSTool.CallbackSet(), dtmax = 2.0) ≈ 2.0
+        for rejected_cfl in (0.0, -0.5, NaN)
+            @test_throws "cfl must be positive" solve(cfl_problem, mesh_type(meshsize = 10, cfl = rejected_cfl))
+        end
     end
     # Length-dependent G = 2 µm/s · L/10 µm peaks at the last centre (95 µm):
-    # Gmax = 19 µm/s, cap 9/19 s.
-    length_cfl_problem = CrystallisationProblem(CrystallisationModel(cfl_system;
-            growth = CallableLengthGrowth((rate_values, rate_context, crystal_length) ->
-                rate_values.speed * 1e-6 * 2 * crystal_length / 10e-6; parameters = (; speed = 1.0))),
-        cfl_conditions, (0.0, 10.0))
-    @test largest_accepted_step(length_cfl_problem, WENO(meshsize = 10, lmax = 100e-6); saveat = [0.0, 10.0]) <= 9 / 19 + 1e-12
+    # Gmax = 19 µm/s, cap 5/19 s.
+    length_cfl_problem = cfl_problem_of(CallableLengthGrowth((rate_values, rate_context, crystal_length) ->
+        rate_values.speed * 1e-6 * 2 * crystal_length / 10e-6; parameters = (; speed = 1.0)); horizon = 10.0)
+    for mesh_type in (FiniteVol, WENO)
+        @test maximum(diff(solve(length_cfl_problem, mesh_type(meshsize = 10, lmax = 100e-6)).t)) ≈ 5 / 19
+    end
+
+    # Growth 1e-8 (C / 10 - 1) m/s that slows as the solute runs out: every step obeys the cap at its own start.
+    slowing_solver = FiniteVol(meshsize = 200, lmax = 50e-6, abstol = 1e6)
+    slowing_cfl_numbers(; solve_options...) = (slowing_trajectory = solve(CrystallisationProblem(CrystallisationModel(fixture_system;
+                growth = EmpiricalGrowth(growth_coefficient = 1e-8, growth_order = 1.0)), fixture_seeded_conditions(), (0.0, 3000.0)),
+            slowing_solver; solve_options...);
+        1e-8 .* (slowing_trajectory.concentration[1:(end - 1)] ./ 10.0 .- 1) .* diff(slowing_trajectory.t) ./ 0.25e-6)
+    @test 0.49 < maximum(slowing_cfl_numbers()) <= 0.5 + 1e-9
+    @test maximum(slowing_cfl_numbers(callback = CriSTool.CallbackSet())) > 0.6
+
+    # Ensembles, estimation, predictions and steady solves treat the option the same way.
+    ensemble_cfl_problem = cfl_problem_of(fixture_constant_growth(speed = 1.0))
+    observed_solver = FiniteVol(meshsize = 10, lmax = 100e-6)
+    observing_options = (; callback_factory = odeproblem -> step_observer)
+    cfl_experiment = CrystallisationExperiment(observables = (concentration = Observable(time = [0.0, 100.0],
+        mean = [2.0, 2.0], variance = [0.01, 0.01]),), conditions = cfl_conditions, exp_id = 1)
+    solve_by_ensemble(; options...) = solve(EnsembleProblem(ensemble_cfl_problem), observed_solver, EnsembleSerial();
+        trajectories = 2, options...)
+    solve_by_loss(; options...) = loss(EstimationProblem(ensemble_cfl_problem.model, [cfl_experiment];
+        bounds = (growth = (speed = (0.5, 2.0),),), solver = observed_solver, options...), [1.0])
+    solve_by_predict(; options...) = predict(ensemble_cfl_problem.model, [cfl_experiment],
+        ParameterSamples(growth = (speed = [1.0],)); solver = observed_solver, parallel = EnsembleSerial(), options...)
+    for solve_route in (solve_by_ensemble, solve_by_loss, solve_by_predict)
+        @test largest_accepted_step(() -> solve_route(; observing_options...)) ≈ 5.0
+        @test largest_accepted_step(() -> solve_route(; observing_options..., callback = CriSTool.CallbackSet())) > 20.0
+    end
+    # Steady tank with G = 0.2 µm/s on 0.5 µm cells: cap 1.25 s, below the hydraulic bound tau / 4 = 2.5 s.
+    steady_cfl_problem = CrystallisationSteadyStateProblem(CrystallisationProblem(steady_feedback_model(),
+        steady_feedback_conditions(), (0.0, 1.0)); autonomous = true)
+    solve_steady(; options...) = solve(steady_cfl_problem, WENO(meshsize = 80, lmax = 40e-6); options...)
+    @test largest_accepted_step(() -> solve_steady(; observing_options...)) ≈ 1.25
+    @test largest_accepted_step(() -> solve_steady(; observing_options..., callback = CriSTool.CallbackSet())) > 1.5
 end
 
 @testset "Integrator keywords and callbacks act as in OrdinaryDiffEq" begin

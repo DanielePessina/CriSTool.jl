@@ -50,6 +50,12 @@
     `solve(ensemble, solver, EnsembleThreads(); trajectories, saveat, ...)`.
   - `solve(...; dense = true)` without `saveat` keeps both sides of a callback's jump.
 
+- `FiniteVol` and `WENO` have a `cfl` option that limits each time step to
+  `cfl * cell_dL / max|G|`, by default 0.5. `FiniteVol` had no limit, and its
+  gradients could be wrong by many orders of magnitude while the values stayed
+  accurate; `WENO` had a fixed limit of 0.9. The limit is a default callback:
+  `callback = CallbackSet()` or `cfl = Inf` removes it.
+
 - Steady MSMPR gradients use the implicit function theorem: the tank relaxes on
   primal values and one linear solve at the steady state gives the derivatives,
   in direct solves and in `SteadyMode` estimation. A gradient now costs about one
