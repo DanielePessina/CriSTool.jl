@@ -219,6 +219,48 @@ function _mesh_population_rhs(CryProblem::DiscretisedProblem, flux_cache_dc,
     return mesh_rhs!
 end
 
+"""Per-cell net growth buffer of the CFL callback; a scalar growth law needs none."""
+_mesh_cfl_growth_cache(::Val{false}, problem) = nothing
+_mesh_cfl_growth_cache(::Val{true}, problem) = DiffCache(zeros(problem.solver.meshsize))
+
+_validate_step_limit(solver::AbstractDiscretisedSolver) = solver.cfl > 0 ||
+    throw(ArgumentError("cfl must be positive (Inf removes the limit); got $(solver.cfl)."))
+
+"""
+    _mesh_cfl_callback(problem, time_scalar_type) -> DiscreteCallback
+
+Fresh step limiter for one mesh solve: after each accepted step, and at the
+start, it caps the next step at `solver.cfl * cell_dL / max|G|` with the net
+growth rate `G` of the accepted state. For varying rates this is a local
+estimate, not a guarantee about every intermediate stage. The bound uses primal
+values, so plain and dual-number solves take the same steps.
+"""
+function _mesh_cfl_callback(CryProblem::DiscretisedProblem, time_scalar_type::Type)
+    (; cell_dL, cfl) = CryProblem.solver
+    growth_layout = _mesh_growth_layout(CryProblem)
+    growth_rate_cache_dc = _mesh_cfl_growth_cache(growth_layout, CryProblem)
+    configured_dtmax = Ref(time_scalar_type(Inf))
+    bounded_mesh_step = (numerical_state, kinetic_parameters, simulation_time) ->
+        min(configured_dtmax[], SciMLBase.value(_cfl_step_bound(cell_dL, cfl,
+            _mesh_net_growth(growth_layout, growth_rate_cache_dc, kinetic_parameters,
+                             CryProblem, numerical_state, simulation_time))))
+    cfl_step_callback = StepsizeLimiter(bounded_mesh_step;
+        safety_factor = one(time_scalar_type), cached_dtcache = zero(time_scalar_type))
+    initialize_mesh_cfl = (callback, numerical_state, simulation_time, integrator) -> begin
+        # Preserve an explicit dtmax, even when a slower rate
+        # would permit a larger CFL step later in the simulation.
+        configured_dtmax[] = integrator.opts.dtmax
+        cfl_step_callback.initialize(callback, numerical_state, simulation_time, integrator)
+    end
+    return DiscreteCallback(cfl_step_callback.condition,
+        cfl_step_callback.affect!; initialize = initialize_mesh_cfl,
+        save_positions = (false, false))
+end
+
+_step_limit_callback(solver::AbstractDiscretisedSolver, problem::DiscretisedProblem, odeproblem) =
+    isinf(solver.cfl) ? nothing :
+    _mesh_cfl_callback(problem, typeof(float(first(odeproblem.tspan))))
+
 """
     crystallisation_odeproblem(solver::FiniteVol, problem, tspan, kinetic_values)
 

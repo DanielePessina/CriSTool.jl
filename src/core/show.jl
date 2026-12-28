@@ -139,6 +139,10 @@ _solver_rows(solver::MoM) = ["moments" => string("µ0 … µ", solver.nmoments)]
 _solver_rows(solver::Union{QMOM, DQMOM}) = ["quadrature" => string(solver.nquadrature, " nodes, moments µ0 … µ",
     2 * solver.nquadrature - 1)]
 
+_step_limit_rows(solver::AbstractSolver) = Pair{String, String}[]
+_step_limit_rows(solver::AbstractDiscretisedSolver) =
+    ["step limit" => isinf(solver.cfl) ? "none" : string("cfl = ", _number_text(solver.cfl))]
+
 _stepper_text(::Nothing) = "solver default"
 _stepper_text(stepper) = string(nameof(typeof(stepper)))
 
@@ -146,7 +150,7 @@ Base.show(display_io::IO, solver::_ReportedSolver) = print(display_io, _solver_s
 function Base.show(display_io::IO, ::MIME"text/plain", solver::_ReportedSolver)
     solver_rows = vcat(_solver_rows(solver), ["tolerances" => string("reltol = ", _number_text(solver.reltol),
         ", abstol = ", _number_text(solver.abstol), solver.auto_abstol ? ", auto_abstol" : ""),
-        "stepper" => _stepper_text(solver.timestepping_algorithm)])
+        "stepper" => _stepper_text(solver.timestepping_algorithm)], _step_limit_rows(solver))
     print(display_io, _labelled_summary(string(nameof(typeof(solver))), solver_rows))
 end
 

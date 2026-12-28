@@ -51,7 +51,8 @@ function overhead_raw_solve_inputs(estimation_problem, kinetic_values)
             abstol = CriSTool._solver_absolute_floor(configured_problem, odeproblem),
             dense = false, maxiters = CriSTool.CRISTOOL_MAX_SOLVER_ITERS,
             internalnorm = CriSTool._primal_error_norm, saveat = prepared_run.saveat,
-            callback = CriSTool._solver_callbacks(configured_problem, odeproblem))
+            callback = CriSTool.CallbackSet(CriSTool._solver_callbacks(configured_problem, odeproblem),
+                CriSTool._default_step_limit(nothing, configured_problem, odeproblem)))
         (odeproblem, prepared_run.algorithm, solve_settings)
     end
 end

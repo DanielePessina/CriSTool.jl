@@ -319,3 +319,18 @@ switched off. Runs that stay further than 0.1 % from equilibrium are unchanged.
 | --- | --- |
 | growth and nucleation act for `S > 1.001`, dissolution for `S < 0.999` | `S > 1 + 1e-6` and `S < 1 - 1e-6` |
 | a custom law copied from the guide with `S > 1.001 ? ... : 0.0` | change it to `S > 1 + 1e-6 ? ... : 0.0` for the same behaviour as the built-in laws |
+
+### Time-step limit on `FiniteVol` and `WENO`
+
+Both mesh solvers now have a `cfl` option, by default 0.5. `FiniteVol` had no
+limit before, which could make its gradients badly wrong; `WENO` had a fixed limit
+of 0.9. Results shift slightly: `d43` changed by up to 5e-6 (relative) in our
+comparisons. Solves with weak breakage need about 1.1 to 2.3 times more
+right-hand-side evaluations, those with length-dependent growth up to about 1.7
+times more, and most others are unchanged.
+
+| Before | After |
+| --- | --- |
+| `FiniteVol()`, no limit | `FiniteVol(cfl = Inf)`, or `callback = CallbackSet()` for one call; do not use gradients of such a solve |
+| `WENO()`, fixed limit 0.9 | `WENO(cfl = 0.9)` |
+| `callback = CallbackSet()`, the same as no callback | turns the time-step limit off; leave `callback` out, or pass `nothing`, to keep it |
