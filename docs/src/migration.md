@@ -314,7 +314,8 @@ Both mesh solvers now have a `cfl` option, by default 0.5. `FiniteVol` had no
 limit before, which could make its gradients badly wrong; `WENO` had a fixed limit
 of 0.9. Results shift slightly: `d43` changed by up to 5e-6 (relative) in our
 comparisons. Solves with weak breakage need about 1.1 to 2.3 times more
-right-hand-side evaluations, and most others are unchanged.
+right-hand-side evaluations, those with length-dependent growth up to about 1.7
+times more, and most others are unchanged.
 
 | Before | After |
 | --- | --- |
