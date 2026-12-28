@@ -50,6 +50,11 @@
     `solve(ensemble, solver, EnsembleThreads(); trajectories, saveat, ...)`.
   - `solve(...; dense = true)` without `saveat` keeps both sides of a callback's jump.
 
+- Growth and nucleation act for `S > 1 + 1e-6` and dissolution for `S < 1 - 1e-6`;
+  the limits were 1.001 and 0.999. Runs that reach equilibrium now end at the
+  solubility, with the matching gradients, and slow temperature cycles across
+  `S = 1` need far fewer steps.
+
 - `FiniteVol` and `WENO` have a `cfl` option that limits each time step to
   `cfl * cell_dL / max|G|`, by default 0.5. `FiniteVol` had no limit, and its
   gradients could be wrong by many orders of magnitude while the values stayed
