@@ -271,10 +271,20 @@ end
             (CriSTool.growthrate, EmpiricalGrowth(1e-8, 1.0), [1e-8, 1.0], 5e-12),
             (CriSTool.growthrate, ArrheniusGrowth(-8.0, 0.0, 1.0), [-8.0, 0.0, 1.0], 5e-12),
             (CriSTool.nucleationrate, EmpiricalNucleation(10.0, 1.0), [10.0, 1.0], 5e6),
-            (CriSTool.nucleationrate, ArrheniusNucleation(0.0, 0.0, 1.0), [0.0, 0.0, 1.0], 5e-4))
+            (CriSTool.nucleationrate, ArrheniusNucleation(0.0, 0.0, 1.0), [0.0, 0.0, 1.0], 5e-4),
+            # Zero surface energy leaves S (or 1), a zero barrier leaves the power terms, and tanh saturates at 1.
+            (CriSTool.nucleationrate, CNTNucleation(0.0, 0.0), [0.0, 0.0], 1.0005),
+            (CriSTool.nucleationrate, CNTNucleationNoSupersaturation(0.0, 0.0), [0.0, 0.0], 1.0),
+            (CriSTool.growthrate, BCFGrowth(1e-8, 293.15), [1e-8, 293.15], 5e-12),
+            (CriSTool.growthrate, BirthSpreadGrowth(1e-8, 0.0), [1e-8, 0.0], 1e-8 * 5e-4^(2 / 3) * log(1.0005)^(1 / 6)))
         @test switched_rate(switched_law, switched_values, rate_problem, numerics_state(3, 10.005), 0.0) ≈ rate_at_1_0005
         @test switched_rate(switched_law, switched_values, rate_problem, numerics_state(3, 10.0 * (1 + 0.5e-6)), 0.0) == 0.0
     end
+    # Secondary nucleation also scales with μ3: unit density at 0.5, 1.5 and 2.5 µm gives 1.9125e-23.
+    @test CriSTool.nucleationrate(SecondaryNucleation(0.0, 0.0, 1.0), [0.0, 0.0, 1.0], rate_problem,
+        [1.0, 1.0, 1.0, 10.005], 0.0) ≈ 5e-4 * 1.9125e-23
+    @test CriSTool.nucleationrate(SecondaryNucleation(0.0, 0.0, 1.0), [0.0, 0.0, 1.0], rate_problem,
+        [1.0, 1.0, 1.0, 10.0 * (1 + 0.5e-6)], 0.0) == 0.0
     # Arrhenius growth with zero activation energy: 10^-8 (1.5 - 1)^2.
     @test CriSTool.growthrate(ArrheniusGrowth(-8.0, 0.0, 2.0), [-8.0, 0.0, 2.0], rate_problem, supersaturated_state, 0.0) ≈ 2.5e-9
     # Combined nucleation sums its components: 10^10·0.5² + 10^9·0.5¹.
