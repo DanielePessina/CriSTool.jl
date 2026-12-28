@@ -1,8 +1,7 @@
 # Breakage on the mesh solvers: default time stepper vs ROCK2 and ROCK4.
 #
-# Needs an environment with CriSTool, ForwardDiff, OrdinaryDiffEqTsit5,
-# OrdinaryDiffEqStabilizedRK and OrdinaryDiffEqVerner. Run one group at a time:
-#   julia --project=<env> benchmark/breakage_stepping.jl batch|mesh|aggregation|nucleation|length|dissolution|msmpr|fedbatch|check
+# Needs its own environment, see README.md. Run from the repository root, one group at a time:
+#   julia --project=@cristool-breakage benchmark/breakage_stepping.jl batch|mesh|aggregation|nucleation|length|dissolution|msmpr|fedbatch|check
 #
 # Every error is against a tight-tolerance solve on the same mesh, so it is the
 # time-stepping error alone:
@@ -11,7 +10,7 @@
 #   min n    most negative saved density over the largest density at that time
 #   gradient |g - g_ref| / |g_ref| for g = d(final d43)/d(parameters), each entry
 #            scaled by its parameter (by 1 for logarithmic parameters)
-# Times are the fastest repeat after a compiling call.
+# Times are the fastest repeat after an untimed call.
 using CriSTool, ForwardDiff, Printf, LinearAlgebra
 using OrdinaryDiffEqTsit5: Tsit5
 using OrdinaryDiffEqStabilizedRK: ROCK2, ROCK4
@@ -83,6 +82,7 @@ stepping_gradient(problem, solver, parameters; options...) =
     ForwardDiff.gradient(values -> last(stepping_solve(problem, solver, values; options...).d43), parameters)
 
 function fastest_time(timed_call; budget = 0.3)
+    timed_call()    # compile
     fastest, spent = Inf, 0.0
     while spent < budget || fastest == Inf
         elapsed = @elapsed timed_call()

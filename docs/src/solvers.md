@@ -208,3 +208,33 @@ sol = solve(batch_problem,
 sol = solve(batch_problem, FiniteVol(meshsize = 200, lmax = 50e-6); saveat = 3600.0,
     alg = SSPRK43())
 ```
+
+## Slow solves with breakage
+
+If a `FiniteVol` solve with breakage is slow, try `alg = ROCK4()`. Fast
+breakage of large crystals forces the default algorithm to take many small
+steps; `ROCK4` is designed for this kind of problem. Add
+`OrdinaryDiffEqStabilizedRK` to your environment to use it, version 2.4 or
+later; `ROCK4` in the older versions we tried was much slower here.
+
+```julia
+using CriSTool
+using OrdinaryDiffEqStabilizedRK: ROCK4
+
+breakage_model = CrystallisationModel(LysozymeSystem();
+    growth = EmpiricalGrowth(growth_coefficient = 1e-9 / 60, growth_order = 3.0),
+    breakage = UniformBreakage(ln_breakage_coefficient = log(1e-5), breakage_size_exponent = 1.0))
+seeded_run = RunConditions(temperature = 293.15, concentration = 18.0,
+    crystals = LogNormalInitialCrystals(
+        mass_concentration = 0.25, d43 = 12e-6, geometric_std = 1.25))
+breakage_problem = CrystallisationProblem(breakage_model, seeded_run, (0.0, 14_400.0))
+
+solution = solve(breakage_problem, FiniteVol(meshsize = 200); saveat = 300.0, alg = ROCK4())
+```
+
+As one example, on one laptop this solve took about 12 ms with `ROCK4` and
+70 ms with the default. When breakage is weak, `ROCK4` makes little difference
+or can be slower.
+
+`ROCK4` can also help with `WENO`, but it was slower than the default in some
+of our cases, so compare the two on your own problem first.
